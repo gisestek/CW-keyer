@@ -1,6 +1,6 @@
 # CW Station – ohjelman käyttöohje
 
-Versio 0.6.0 · 2026-09-22 · AGPL-3.0-or-later
+Versio 0.9.0 · 2026-12-14 · AGPL-3.0-or-later
 
 Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [DeepCW](https://github.com/e04/deepcw-engine) tulkitsee vastaanotetun äänen tekstiksi, ja samasta ikkunasta kirjoitettu teksti lähtee radioon WiFi-keyerin kautta. Vaatimukset: `CW-asema – vaatimusmäärittely.md`.
 
@@ -17,9 +17,9 @@ Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [Dee
 | `docs/` | Vaatimusmäärittely, tämä käyttöohje, viestiskeemat (`messages.md`) |
 | `packaging/` | Windows- ja Linux-paketointi (PyInstaller) |
 | `tests/` | Automaattiset testit |
-| `third_party/deepcw-engine/` | DeepCW-malli (AGPL-3.0) |
+| `third_party/deepcw-engine/` | DeepCW-malli v2 (MIT); upstream-versio ja tarkistussummat tiedostossa `UPSTREAM` |
 
-## Uutta seuraavassa versiossa
+## Uutta versiossa 0.9.0
 
 **Contest-moodi.** Valikko → *Contest mode* (Ctrl+Shift+C) kytkee kilpailutilan päälle. Ensimmäisellä kerralla aukeaa Asetukset → *Contest*, jossa kilpailulle annetaan nimi (esim. `CQ-WW-CW`) ja exchange.
 
@@ -43,6 +43,10 @@ Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [Dee
 **Makron muokkaus ennen lähetystä.** Hiiren oikea klikkaus makropainikkeeseen (tai Shift+F-näppäin) kopioi makron syöttöriville lähettämättä sitä. Muuttujat täytetään valmiiksi niiltä osin kuin ne tiedetään (`{CALL}` jää muuttujaksi, jos vastaasemaa ei vielä ole), joten tekstiin voi lisätä toistoja tai tervehdyksen ja lähettää Enterillä. Kursori asettuu viimeisen `DE`:n eteen, koska tervehdys (`GM`, `TNX FER CALL`) lisätään yleensä siihen. Jos syöttörivillä on jo tekstiä, makro lisätään kursorin kohdalle.
 
 **Keyerin asetussivu yhdellä klikkauksella.** Työkalurivin vihreän *Keyer: connected* -merkin klikkaus avaa keyerin oman asetussivun selaimessa (`http://cwkeyer.local/` tai keyerin IP-osoite). Sivu on `cwkeyer-esp8266-human`-firmwaressa (ihmismäisen lähetyksen asetukset). Perusfirmwaressa `cwkeyer-esp8266` asetussivua ei ole, joten ohjelma kertoo sen ja tarjoaa ohjelman omia keyer-asetuksia. WinKeyerillä ja simulaattorilla klikkaus avaa suoraan Asetukset → *Keyer*.
+
+## Uutta versioissa 0.7.0 ja 0.8.0
+
+**Uusi DeepCW-malli (v2).** Tulkki käyttää DeepCW:n lokakuun 2026 mallia. Heikot signaalit tulkkautuvat selvästi paremmin (esim. −15 dB:n tasainen signaali: merkkivirhe 37 % aiemman 51 %:n sijaan), ja tulkinta vie noin puolet aiemmasta laskenta-ajasta. Uusi malli kuulee puhtaasta kohinasta joskus lyhyen kirjaimen, joten epävarmat merkit suodatetaan pois. Vertailu: `rx/deepcw/README.md`. Mallin lisenssi on nyt MIT; CW Station pysyy AGPL-3.0-or-later-lisenssissä.
 
 **Tunnuspaneeli ja QRZ.com-haku.** Tekstivirran oikealle puolelle jäävä tyhjä tila on nyt tunnuspaneeli. Kun klikkaat tunnusta, se asettuu vastaasemaksi kuten ennenkin, ja paneeli näyttää sen tiedot QRZ.comista: nimi, QTH, maa, lokaattori, etäisyys ja suuntima omasta lokaattorista, lupaluokka, QSL-tavat (LoTW, eQSL, suora, manageri), CQ/ITU-vyöhykkeet ja kuva.
 
