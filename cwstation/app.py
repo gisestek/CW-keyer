@@ -11,6 +11,8 @@ from pathlib import Path
 
 from .core import adif
 from .core.bus import Bus
+from .core.contest import ContestSession
+from .core.macros import active_macros
 from .core.qrz import QrzClient
 from .core.qso import QsoSession
 from .core.resources import model_dir
@@ -49,7 +51,8 @@ class Station:
             self._sim_url = f"ws://127.0.0.1:{self._sim['port']}/"
         self.keyer = self._make_keyer()
         self.qso = QsoSession(self.bus, settings)
-        self.tx = TxModule(self.bus, settings, self.keyer, qso=self.qso)
+        self.contest = ContestSession(self.bus, settings, self.qso)
+        self.tx = TxModule(self.bus, settings, self.keyer, qso=self.qso, contest=self.contest)
         self.tx_windows = TxWindows(self.bus)
         self.cq = CqRepeater(self.bus, settings)
         self.qrz = QrzClient(self.bus, settings)
@@ -97,15 +100,23 @@ class Station:
                                int(self.settings.get("audio.channel", 0)))
 
     def adif_path(self) -> Path:
+        """Where the next QSO goes: the contest's own file in contest mode (FR-CORE-11)."""
+        if self.contest.enabled():
+            return self.contest.log_path()
+        return self.normal_adif_path()
+
+    def normal_adif_path(self) -> Path:
         custom = self.settings.get("qso.adif_file") or ""
         return Path(custom) if custom else self.settings.log_folder() / "cwstation.adi"
 
     def worked_paths(self) -> list[Path]:
         """Own ADIF log plus an optional extra file, e.g. an export from Wavelog (FR-CORE-09)."""
-        paths = [self.adif_path()]
+        paths = [self.normal_adif_path()]
         extra = (self.settings.get("qso.worked_adif") or "").strip()
         if extra and Path(extra) != paths[0]:
             paths.append(Path(extra))
+        if self.contest.enabled() and self.contest.log_path() not in paths:
+            paths.append(self.contest.log_path())
         return paths
 
     def log_qso(self, freq_mhz: float | None = None, tx_pwr: str = "", to_wavelog: bool | None = None) -> dict:
@@ -113,6 +124,8 @@ class Station:
         if freq_mhz is None:
             freq_mhz = float(self.settings.get("qso.freq_mhz") or 0) or None
         record = self.qso.to_adif_dict(freq_mhz, tx_pwr or str(self.settings.get("qso.tx_pwr", "")))
+        if self.contest.enabled():
+            record.update(self.contest.adif_fields(self.tx.variables()))
         path = self.adif_path()
         text = adif.append_qso(path, record)
         log.info("QSO logged: %s -> %s", record.get("call"), path)
@@ -122,6 +135,33 @@ class Station:
         self.bus.publish("qso.logged", call=record.get("call", ""), path=str(path), adif=text, wavelog=send)
         self.qso.clear()
         return record
+
+    def send_macro(self, key: str) -> bool:
+        """Send macro `key` from the active set (normal or contest). False if it is empty."""
+        text = ((active_macros(self.settings).get(key) or {}).get("text") or "").strip()
+        if not text:
+            return False
+        self.bus.publish("tx.send", text=text)
+        self.contest.note_macro(key)
+        return True
+
+    def contest_enter(self) -> str:
+        """Enter on an empty input line in contest mode: send the next step, log after TU (FR-CORE-11).
+
+        Returns the action taken (see ContestSession.next_action) or "dupe" / "no_call" / "none"."""
+        c = self.contest
+        action = c.next_action()
+        if action == "none":
+            return "no_call"
+        if action == "mycall" and c.dupe_needs_confirm():
+            return "dupe"
+        key = c.macro_for(action)
+        if not key or not self.send_macro(key):
+            return "none"
+        if action in ("tu_log", "sp_log"):
+            self.log_qso()          # contest_id, serial numbers; qso.logged resets the sequence
+        c.advance(action)
+        return action
 
     def start(self) -> None:
         self.wavelog.start()
@@ -151,6 +191,7 @@ class Station:
         if new_set != old_set:
             self.keyer.initial_set.update(new_set)
             self.keyer.send({"cmd": "set", **new_set})
+        self.contest.reset()        # contest settings may have changed: the Enter sequence starts over
         self.textlog.flush()
         self.textlog.folder = s.log_folder()
         self.textlog.line_pause_s = float(s.get("log.line_pause_s", 3.0))

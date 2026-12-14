@@ -56,6 +56,11 @@ def qso_to_adif(qso: dict) -> str:
         field("station_callsign", (qso.get("station_callsign") or "").upper()),
         field("operator", (qso.get("operator") or "").upper()),
         field("my_gridsquare", qso.get("my_gridsquare")),
+        field("contest_id", qso.get("contest_id")),
+        field("stx", qso.get("stx")),
+        field("stx_string", qso.get("stx_string")),
+        field("srx", qso.get("srx")),
+        field("srx_string", qso.get("srx_string")),
     ]
     return "".join(p for p in parts if p).strip() + " <EOR>"
 

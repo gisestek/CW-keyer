@@ -46,6 +46,29 @@ def expand(text: str, variables: dict[str, str]) -> str:
     return re.sub(r"\{([A-Za-z_]+)\}", rep, text)
 
 
+def expand_known(text: str, variables: dict[str, str]) -> str:
+    """Like expand(), but a variable without a value stays as it is ({CALL} before the call is known),
+    so the text can be edited now and the TX module fills it in when it is sent."""
+    def rep(m: re.Match) -> str:
+        value = variables.get(m.group(1).upper(), "")
+        return str(value) if value else m.group(0)
+    return re.sub(r"\{([A-Za-z_]+)\}", rep, text)
+
+
+def macro_keys(keys) -> list[str]:
+    """F1, F2 … F10 in key order (not F1, F10, F2)."""
+    def order(k: str):
+        return (0, int(k[1:])) if k[:1].upper() == "F" and k[1:].isdigit() else (1, k)
+    return sorted(keys, key=order)
+
+
+def active_macros(settings) -> dict:
+    """The macro set in use: the contest set in contest mode (FR-CORE-11), otherwise the normal one."""
+    if settings.get("contest.enabled", False):
+        return settings.get("contest.macros") or {}
+    return settings.get("macros") or {}
+
+
 def sanitize(text: str) -> tuple[str, str]:
     """Upper-case, whitespace -> single spaces, drop unsupported characters.
 

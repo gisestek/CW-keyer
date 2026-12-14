@@ -31,7 +31,7 @@ def _rst(value: str) -> str:
 class QsoSession:
     """Keeps the running text of both stations and the suggested QSO fields."""
 
-    FIELDS = ("call", "name", "qth", "gridsquare", "rst_sent", "rst_rcvd", "comment")
+    FIELDS = ("call", "name", "qth", "gridsquare", "rst_sent", "rst_rcvd", "comment", "exch")
 
     def __init__(self, bus: Bus, settings, clock=time.time):
         self.bus = bus
@@ -92,6 +92,16 @@ class QsoSession:
         m = GRID_RE.search(self.rx_text)
         if m:
             auto["gridsquare"] = m.group(0)
+        if self.settings.get("contest.enabled", False):
+            # contest: the report and exchange come in a fixed order, e.g. "5NN TT1" (FR-CORE-11)
+            from .contest import parse_exchange
+
+            ex = parse_exchange(self.rx_text, self.settings.get("contest.rcvd", "RST NR") or "RST NR",
+                                (my_call, auto.get("call", "")))
+            if ex.get("rst"):
+                auto["rst_rcvd"] = ex["rst"]
+            if ex.get("exch"):
+                auto["exch"] = ex["exch"]
         m = RST_RE.search(self.tx_text) or RST_ANY_RE.search(self.tx_text)
         auto["rst_sent"] = _rst(m.group(1)) if m else (self.rst_hint or "599")
         if auto != self.auto:

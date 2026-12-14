@@ -10,7 +10,8 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontDatabase, QKeySequence, QShortcut, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar,
-    QPushButton, QSizePolicy, QSpinBox, QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QMenu, QPushButton, QSizePolicy, QSpinBox, QSplitter, QTextEdit, QToolButton, QVBoxLayout, QWidget,
+    QWidgetAction,
 )
 
 from .. import APP_NAME, __version__
@@ -18,9 +19,10 @@ from ..app import Station
 from ..core.adif import band_for
 from ..core.callsigns import find_callsigns
 from ..core.i18n import tr
+from ..core.macros import active_macros, expand_known, macro_keys
 from .call_panel import CallPanel
 from .colors import station_color
-from .waterfall import WaterfallWidget
+from .waterfall import LevelsPanel, WaterfallWidget
 
 RX_COLOR = QColor("#1b1b1b")
 TX_COLOR = QColor("#c0392b")
@@ -32,6 +34,21 @@ TX_REF_LAG_S = 1.0        # decoded sidetone may be timed slightly before the fi
 NOTE_COLOR = QColor("#b9770e")
 MAX_BLOCKS = 5000
 TUNE_ARM_MS = 3000        # the second TUNE click must come within this time
+
+
+class ClickableLabel(QLabel):
+    """A label that acts as a button (the keyer chip opens the keyer's settings page)."""
+
+    clicked = Signal()
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class BusBridge(QObject):
@@ -62,6 +79,8 @@ class MainWindow(QMainWindow):
         self._rx_wpm: float | None = None    # last measured speed of the other station
         self._stations: dict[int, tuple[float, float]] = {}   # index -> (pitch Hz, last heard)
         self._rx_rst: tuple[str, float] | None = None          # suggested report and its SNR
+        self._keyer_info: dict = {}          # last keyer.status: host, fw, version
+        self._contest: dict = {}             # last contest.state
 
         self._build_ui()
         self._build_menu()
@@ -69,6 +88,7 @@ class MainWindow(QMainWindow):
 
         self.bridge = BusBridge(self.bus)
         self.bridge.message.connect(self._on_message)
+        self._show_contest(self.station.contest.state())
 
         self._wpm_timer = QTimer(self, singleShot=True, interval=250)
         self._wpm_timer.timeout.connect(lambda: self.bus.publish("tx.set", wpm=self.wpm.value()))
@@ -97,8 +117,10 @@ class MainWindow(QMainWindow):
         self._build_update_bar(root)
 
         top = QHBoxLayout()
-        self.keyer_label = QLabel(tr("keyer.disconnected"))
+        self.keyer_label = ClickableLabel(tr("keyer.disconnected"))
         self.keyer_label.setStyleSheet(self._chip("#922b21"))
+        self.keyer_label.clicked.connect(self._open_keyer_page)
+        self._update_keyer_tip()
         top.addWidget(self.keyer_label)
         self.tx_lamp = QLabel(tr("tx.idle"))
         self.tx_lamp.setAlignment(Qt.AlignCenter)
@@ -129,6 +151,11 @@ class MainWindow(QMainWindow):
             self.wf_seconds.addItem(f"{sec} s", sec)
         self.wf_seconds.setCurrentIndex(max(0, self.wf_seconds.findData(int(self.settings.get("ui.waterfall_seconds", 12)))))
         top.addWidget(self.wf_seconds)
+        self.wf_levels_btn = QToolButton(text=tr("wf.levels"))
+        self.wf_levels_btn.setToolTip(tr("wf.levels.tip"))
+        self.wf_levels_btn.setPopupMode(QToolButton.InstantPopup)
+        self.wf_levels_btn.setFocusPolicy(Qt.NoFocus)
+        top.addWidget(self.wf_levels_btn)
         top.addSpacing(16)
         top.addWidget(QLabel(tr("qso.freq")))
         self.freq = QDoubleSpinBox(minimum=0.0, maximum=1300.0, decimals=4, singleStep=0.001,
@@ -160,6 +187,22 @@ class MainWindow(QMainWindow):
         self.stream.mouseReleaseEvent = self._stream_clicked
         self.waterfall = WaterfallWidget(self.station.tx_windows, int(self.wf_seconds.currentData()))
         self.wf_seconds.currentIndexChanged.connect(self._wf_seconds_changed)
+        self.waterfall.set_levels(auto=bool(self.settings.get("ui.wf_auto", True)),
+                                  offset_db=float(self.settings.get("ui.wf_offset_db", -3.0)),
+                                  floor_db=float(self.settings.get("ui.wf_floor_db", -90.0)),
+                                  range_db=float(self.settings.get("ui.wf_range_db", 30.0)))
+        # levels: the toolbar button and a right click on the waterfall open the same panel
+        self.wf_levels = LevelsPanel(self.waterfall, tr)
+        self.wf_levels.changed.connect(self._wf_levels_changed)
+        self.wf_levels_menu = QMenu(self)
+        act = QWidgetAction(self.wf_levels_menu)
+        act.setDefaultWidget(self.wf_levels)
+        self.wf_levels_menu.addAction(act)
+        self.wf_levels_menu.aboutToShow.connect(self.wf_levels.sync)
+        self.wf_levels_btn.setMenu(self.wf_levels_menu)
+        self.waterfall.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.waterfall.customContextMenuRequested.connect(
+            lambda pos: self.wf_levels_menu.popup(self.waterfall.mapToGlobal(pos)))
         self.splitter = QSplitter(Qt.Vertical)
         self.splitter.addWidget(self.waterfall)
         # decoded text usually fills only the left part of the window: callsign details on the right
@@ -196,17 +239,43 @@ class MainWindow(QMainWindow):
 
         qso_row = QHBoxLayout()
         self.qso_fields = {}
-        for name, width in (("call", 110), ("name", 90), ("qth", 110), ("rst_sent", 50), ("rst_rcvd", 50)):
-            qso_row.addWidget(QLabel(tr(f"qso.{name}")))
+        self.qso_labels = {}
+        for name, width in (("call", 110), ("name", 90), ("qth", 110), ("rst_sent", 50), ("rst_rcvd", 50),
+                            ("exch", 110)):
+            label = QLabel(tr(f"qso.{name}"))
+            qso_row.addWidget(label)
             edit = QLineEdit()
             edit.setMaximumWidth(width)
-            edit.editingFinished.connect(lambda n=name: self.station.qso.set_field(n, self.qso_fields[n].text().strip()))
+            edit.editingFinished.connect(lambda n=name: self._qso_field_edited(n))
+            edit.returnPressed.connect(lambda n=name: self._qso_field_return(n))
             qso_row.addWidget(edit)
             self.qso_fields[name] = edit
+            self.qso_labels[name] = label
+        self.qso_fields["exch"].setToolTip(tr("contest.exch.tip"))
         self.qso_clear = QPushButton(tr("qso.clear"))
         self.qso_clear.clicked.connect(lambda: self.station.qso.clear())
         qso_row.addWidget(self.qso_clear)
+        # contest mode (FR-CORE-11): Run/S&P, next serial number, dupe, QSO count and rate
+        self.dupe_label = QLabel(tr("contest.dupe"))
+        self.dupe_label.setStyleSheet(self._chip("#c0392b"))
+        self.dupe_label.setToolTip(tr("contest.dupe.tip"))
+        qso_row.addWidget(self.dupe_label)
         qso_row.addStretch(1)
+        self.contest_mode_btn = QPushButton("RUN")
+        self.contest_mode_btn.setFocusPolicy(Qt.NoFocus)
+        self.contest_mode_btn.setMinimumWidth(64)
+        self.contest_mode_btn.setToolTip(tr("contest.mode.tip"))
+        self.contest_mode_btn.clicked.connect(self._toggle_contest_mode)
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self._toggle_contest_mode, context=Qt.ApplicationShortcut)
+        qso_row.addWidget(self.contest_mode_btn)
+        self.contest_nr = QLabel("")
+        self.contest_nr.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.contest_nr.setToolTip(tr("contest.nr.tip"))
+        qso_row.addWidget(self.contest_nr)
+        self.contest_stats = QLabel("")
+        self.contest_stats.setStyleSheet("color:#5a5a5a;")
+        qso_row.addWidget(self.contest_stats)
+        self.contest_widgets = (self.contest_mode_btn, self.contest_nr, self.contest_stats)
         root.addLayout(qso_row)
 
         bottom = QHBoxLayout()
@@ -227,12 +296,16 @@ class MainWindow(QMainWindow):
         left.addLayout(input_row)
         macro_row = QHBoxLayout()
         self.macro_buttons = {}
-        for key in sorted((self.settings.get("macros") or {}).keys()):
-            m = self.settings.get(f"macros.{key}") or {}
-            btn = QPushButton(f"{key}  {m.get('label', '')}")
-            btn.setToolTip(m.get("text", ""))
+        keys = set((self.settings.get("macros") or {}).keys()) | set((self.settings.get("contest.macros") or {}).keys())
+        for key in macro_keys(keys):
+            btn = QPushButton(key)
             btn.clicked.connect(lambda _=False, k=key: self._send_macro(k))
+            # right click (or Shift+F-key): copy the macro into the input line to edit it before sending
+            btn.setContextMenuPolicy(Qt.CustomContextMenu)
+            btn.customContextMenuRequested.connect(lambda _pos, k=key: self._edit_macro(k))
             QShortcut(QKeySequence(key), self, activated=lambda k=key: self._send_macro(k),
+                      context=Qt.ApplicationShortcut)
+            QShortcut(QKeySequence(f"Shift+{key}"), self, activated=lambda k=key: self._edit_macro(k),
                       context=Qt.ApplicationShortcut)
             macro_row.addWidget(btn)
             self.macro_buttons[key] = btn
@@ -246,6 +319,7 @@ class MainWindow(QMainWindow):
         macro_row.addWidget(self.log_button)
         macro_row.addStretch(1)
         left.addLayout(macro_row)
+        self._refresh_macro_buttons()
         bottom.addLayout(left, 1)
 
         self.stop_btn = QPushButton(tr("tx.stop"))
@@ -291,6 +365,12 @@ class MainWindow(QMainWindow):
         self.call_panel_action.toggled.connect(self._toggle_call_panel)
         m.addAction(self.call_panel_action)
         m.addSeparator()
+        self.contest_action = QAction(tr("menu.contest"), self, checkable=True,
+                                      checked=self.station.contest.enabled(), shortcut=QKeySequence("Ctrl+Shift+C"))
+        self.contest_action.toggled.connect(self._set_contest)
+        m.addAction(self.contest_action)
+        m.addAction(QAction(tr("menu.contest_settings"), self, triggered=lambda: self._open_settings("contest")))
+        m.addSeparator()
         m.addAction(QAction(tr("menu.check_updates"), self,
                             triggered=lambda: self.station.updater.check(manual=True)))
         m.addAction(QAction(tr("menu.about"), self, triggered=self._about))
@@ -308,6 +388,8 @@ class MainWindow(QMainWindow):
     def _send_input(self) -> None:
         text = self.input.text()
         if not text.strip():
+            if self.station.contest.enabled():
+                self._contest_enter()
             return
         if self._wpm_timer.isActive():  # a speed change still waiting: apply it first, so the
             self._wpm_timer.stop()      # length check and the keyer use the same WPM
@@ -333,9 +415,44 @@ class MainWindow(QMainWindow):
         self.airtime.setStyleSheet("color:#e74c3c; font-weight:bold;" if over else "color:#7f8c8d;")
 
     def _send_macro(self, key: str) -> None:
-        m = self.settings.get(f"macros.{key}") or {}
-        if m.get("text"):
-            self.bus.publish("tx.send", text=m["text"])
+        self._apply_pending_wpm()
+        self.station.send_macro(key)
+
+    def _apply_pending_wpm(self) -> None:
+        if self._wpm_timer.isActive():
+            self._wpm_timer.stop()
+            self.bus.publish("tx.set", wpm=self.wpm.value())
+
+    def _edit_macro(self, key: str) -> None:
+        """Right click on a macro: put its text in the input line, variables filled in where known,
+        so it can be edited (a greeting before DE, a repeat) and sent with Enter."""
+        text = ((active_macros(self.settings).get(key) or {}).get("text") or "").strip()
+        if not text:
+            return
+        text = expand_known(text, self.station.tx.variables())
+        cur = self.input.text()
+        if cur.strip():
+            pos = self.input.cursorPosition()
+            before, after = cur[:pos], cur[pos:]
+            joined = (before.rstrip() + " " if before.strip() else "") + text
+            self.input.setText(joined + (" " + after.lstrip() if after.strip() else ""))
+            self.input.setCursorPosition(len(joined))
+        else:
+            self.input.setText(text)
+            # the usual edit is a word before "DE <my call>": put the cursor there, otherwise at the end
+            idx = text.upper().rfind(" DE ")
+            self.input.setCursorPosition(idx if idx >= 0 else len(text))
+        self.input.setFocus()
+        self.statusBar().showMessage(tr("macro.copied", fkey=key), 4000)
+
+    def _refresh_macro_buttons(self) -> None:
+        """Labels and tooltips from the active set; keys the set does not use are hidden."""
+        active = active_macros(self.settings)
+        for key, btn in self.macro_buttons.items():
+            m = active.get(key) or {}
+            btn.setText(f"{key}  " + m.get("label", "").replace("&", "&&"))   # "S&P" is not a mnemonic
+            btn.setToolTip(tr("macro.tip", text=m.get("text", ""), fkey=key))
+            btn.setVisible(bool(m.get("text")))
 
     def _set_tune_state(self, state: str) -> None:
         """idle -> armed ("Sure?") -> on (carrier). Only the keyer's answer (tx.tuning) turns it on."""
@@ -379,6 +496,9 @@ class MainWindow(QMainWindow):
             self._show_worked(self.call_panel.call)        # "new on this band" follows the band
 
     def _log_qso(self) -> None:
+        if self.station.contest.enabled():
+            self._contest_log()
+            return
         from .qso_dialog import QsoDialog
 
         dlg = QsoDialog(self.station, self)
@@ -427,25 +547,177 @@ class MainWindow(QMainWindow):
                 self.station.qso.set_field(name, values[name])
         self.statusBar().showMessage(tr("qrz.used", call=values.get("call", "")), 4000)
 
-    def _open_settings(self) -> None:
+    def _open_settings(self, tab: str = "") -> bool:
         from .settings_dialog import SettingsDialog
 
         old = copy.deepcopy(self.settings.data)
-        dlg = SettingsDialog(self.settings, self)
-        if dlg.exec():
-            dlg.apply()
-            self.station.apply_settings(old)
-            for key, btn in self.macro_buttons.items():
-                m = self.settings.get(f"macros.{key}") or {}
-                btn.setText(f"{key}  {m.get('label', '')}")
-                btn.setToolTip(m.get("text", ""))
-            self.tune_btn.setToolTip(tr("tx.tune.tip", s=self.settings.get("keyer.tune_s", 5)))
-            if self.call_panel.call:
-                self._show_worked(self.call_panel.call)
-            self.wpm.blockSignals(True)
-            self.wpm.setValue(int(self.settings.get("keyer.wpm", 20)))
-            self.wpm.blockSignals(False)
-            self._update_airtime()
+        dlg = SettingsDialog(self.settings, self, tab=tab)
+        if not dlg.exec():
+            return False
+        dlg.apply()
+        self.station.apply_settings(old)
+        self._refresh_macro_buttons()
+        self._update_keyer_tip()
+        self.contest_action.blockSignals(True)
+        self.contest_action.setChecked(self.station.contest.enabled())
+        self.contest_action.blockSignals(False)
+        self.station.contest.publish()
+        self.tune_btn.setToolTip(tr("tx.tune.tip", s=self.settings.get("keyer.tune_s", 5)))
+        if self.call_panel.call:
+            self._show_worked(self.call_panel.call)
+        self.wpm.blockSignals(True)
+        self.wpm.setValue(int(self.settings.get("keyer.wpm", 20)))
+        self.wpm.blockSignals(False)
+        self._update_airtime()
+        return True
+
+    # ------------------------------------------------------------------ keyer page
+    def _keyer_page_url(self) -> str:
+        host = self._keyer_info.get("host") or ""
+        if not host:
+            from urllib.parse import urlparse
+
+            host = urlparse(self.settings.get("keyer.url") or "").hostname or ""
+        if not host:
+            return ""
+        return f"http://[{host}]/" if ":" in host else f"http://{host}/"
+
+    def _update_keyer_tip(self) -> None:
+        if self.station.sim_keyer or self.station.keyer_type() == "winkeyer":
+            tip = tr("keyer.click.settings")
+        else:
+            tip = tr("keyer.click.web", url=self._keyer_page_url() or "?")
+        fw = self._keyer_info.get("fw")
+        if fw:
+            tip = tr("keyer.fw", fw=fw, version=self._keyer_info.get("version", "")) + "\n" + tip
+        self.keyer_label.setToolTip(tip)
+
+    def _open_keyer_page(self) -> None:
+        """Keyer chip clicked: the WiFi keyer's own web page in the browser; for WinKeyer and the
+        simulator (which have none) the keyer page of the program's settings."""
+        if self.station.sim_keyer or self.station.keyer_type() == "winkeyer":
+            self._open_settings("keyer")
+            return
+        url = self._keyer_page_url()
+        if not url:
+            self._open_settings("keyer")
+            return
+        if self._keyer_info.get("fw") == "cwkeyer-esp8266":
+            # the basic firmware serves only the WebSocket; the human-emulation firmware has the page
+            box = QMessageBox(self)
+            box.setWindowTitle(APP_NAME)
+            box.setText(tr("keyer.no_web", fw=self._keyer_info.get("fw", ""),
+                           version=self._keyer_info.get("version", ""), url=url))
+            web = box.addButton(tr("keyer.no_web.open"), QMessageBox.AcceptRole)
+            prog = box.addButton(tr("keyer.no_web.settings"), QMessageBox.ActionRole)
+            box.addButton(QMessageBox.Cancel)
+            box.exec()
+            if box.clickedButton() is prog:
+                self._open_settings("keyer")
+                return
+            if box.clickedButton() is not web:
+                return
+        QDesktopServices.openUrl(QUrl(url))
+        self.statusBar().showMessage(tr("keyer.opened", url=url), 5000)
+
+    # ------------------------------------------------------------------ contest (FR-CORE-11)
+    def _set_contest(self, on: bool) -> None:
+        c = self.station.contest
+        if on and not (self.settings.get("contest.name") or "").strip():
+            # first time: the contest needs a name (log file, CONTEST_ID) and an exchange
+            self.settings.set("contest.enabled", True)
+            if not self._open_settings("contest") or not (self.settings.get("contest.name") or "").strip():
+                self.settings.set("contest.enabled", False)
+                self.contest_action.blockSignals(True)
+                self.contest_action.setChecked(False)
+                self.contest_action.blockSignals(False)
+                self.station.contest.publish()
+                return
+            on = bool(self.settings.get("contest.enabled"))
+        if self.cq_button.isChecked():
+            self.station.cq.stop("manual")
+        c.set_enabled(on)
+        self.settings.save()
+        self._refresh_macro_buttons()
+        self._note(tr("contest.on", name=self.settings.get("contest.name", ""), path=str(c.log_path()))
+                   if on else tr("contest.off"))
+
+    def _toggle_contest_mode(self) -> None:
+        c = self.station.contest
+        if not c.enabled():
+            return
+        c.set_mode("sp" if c.mode() == "run" else "run")
+
+    def _contest_enter(self) -> None:
+        self._apply_pending_wpm()
+        if self.cq_button.isChecked():
+            self.station.cq.stop("manual")
+        call = self.station.qso.fields().get("call", "")
+        result = self.station.contest_enter()
+        if result == "dupe":
+            self.statusBar().showMessage(tr("contest.dupe_confirm", call=call), 8000)
+        elif result == "no_call":
+            self.statusBar().showMessage(tr("contest.sp_no_call"), 6000)
+        elif result in ("tu_log", "sp_log"):
+            self.statusBar().showMessage(tr("contest.logged", call=call), 4000)
+
+    def _contest_log(self) -> None:
+        """Ctrl+L in contest mode logs at once, without the QSO window."""
+        call = self.station.qso.fields().get("call", "")
+        if not call:
+            self.statusBar().showMessage(tr("contest.log_no_call"), 6000)
+            return
+        try:
+            self.station.log_qso()
+        except OSError as e:
+            QMessageBox.warning(self, tr("qso.title"), tr("qso.write_failed", msg=str(e)))
+            return
+        self.statusBar().showMessage(tr("contest.logged", call=call), 4000)
+
+    def _qso_field_edited(self, name: str) -> None:
+        value = self.qso_fields[name].text().strip()
+        if name in ("call", "exch"):
+            value = value.upper()
+        if value != self.station.qso.fields().get(name, ""):
+            self.station.qso.set_field(name, value)
+
+    def _qso_field_return(self, name: str) -> None:
+        """Enter in the call or exchange field works like Enter on an empty input line in contest mode."""
+        self._qso_field_edited(name)
+        if self.station.contest.enabled() and name in ("call", "exch", "rst_rcvd"):
+            self._contest_enter()
+
+    def _show_contest(self, m: dict) -> None:
+        self._contest = m
+        on = bool(m.get("enabled"))
+        for w in self.contest_widgets:
+            w.setVisible(on)
+        for name in ("name", "qth"):
+            self.qso_fields[name].setVisible(not on)
+            self.qso_labels[name].setVisible(not on)
+        self.qso_fields["exch"].setVisible(on)
+        self.qso_labels["exch"].setVisible(on)
+        self.dupe_label.setVisible(on and bool(m.get("dupe")))
+        self.qso_fields["call"].setStyleSheet("background:#f5b7b1;" if on and m.get("dupe") else "")
+        if self.contest_action.isChecked() != on:
+            self.contest_action.blockSignals(True)
+            self.contest_action.setChecked(on)
+            self.contest_action.blockSignals(False)
+        self._refresh_macro_buttons()
+        self.log_button.setText(tr("contest.log_button") if on else tr("qso.log_button"))
+        if not on:
+            self.input.setPlaceholderText(tr("tx.input.placeholder"))
+            return
+        sp = m.get("mode") == "sp"
+        self.contest_mode_btn.setText("S&&P" if sp else "RUN")
+        self.contest_mode_btn.setStyleSheet(
+            "QPushButton{background:%s;color:white;font-weight:bold;}" % ("#7d3c98" if sp else "#1f6fb2"))
+        self.contest_nr.setText(tr("contest.nr", nr=m.get("nr", "")))
+        self.contest_stats.setText(tr("contest.stats", name=m.get("name", ""), count=m.get("count", 0),
+                                      rate=m.get("rate", 0)))
+        self.contest_stats.setToolTip(m.get("log", ""))
+        nxt = m.get("next", "")
+        self.input.setPlaceholderText(tr(f"contest.next.{nxt}", call=m.get("call", "")) if nxt else "")
 
     def _open_log(self) -> None:
         folder = self.settings.log_folder()
@@ -585,6 +857,12 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, APP_NAME, tr("about.text", version=__version__))
 
     # ------------------------------------------------------------------ stream
+    def _wf_levels_changed(self, v: dict) -> None:
+        self.settings.set("ui.wf_auto", bool(v["auto"]))
+        self.settings.set("ui.wf_offset_db", round(v["offset_db"], 1))
+        self.settings.set("ui.wf_floor_db", round(v["floor_db"], 1))
+        self.settings.set("ui.wf_range_db", round(v["range_db"], 1))
+
     def _wf_seconds_changed(self) -> None:
         sec = int(self.wf_seconds.currentData())
         self.waterfall.set_seconds(sec)
@@ -837,10 +1115,13 @@ class MainWindow(QMainWindow):
         elif t == "keyer.status":
             state = m.get("state")
             host = m.get("host", "")
+            self._keyer_info = {"host": host, "fw": m.get("fw", "") if state == "connected" else
+                                self._keyer_info.get("fw", ""), "version": m.get("version", "")
+                                if state == "connected" else self._keyer_info.get("version", "")}
+            self._update_keyer_tip()
             if state == "connected":
                 self.keyer_label.setText(tr("keyer.connected", host=host))
                 self.keyer_label.setStyleSheet(self._chip("#1e8449"))
-                self.keyer_label.setToolTip(tr("keyer.fw", fw=m.get("fw", ""), version=m.get("version", "")))
             elif state == "connecting":
                 self.keyer_label.setText(tr("keyer.connecting", host=host))
                 self.keyer_label.setStyleSheet(self._chip("#b9770e"))
@@ -882,6 +1163,8 @@ class MainWindow(QMainWindow):
             self.cq_button.setChecked(bool(m.get("active")))
             if not m.get("active") and m.get("reason") == "answer":
                 self._note(tr("cq.stopped_answer"))
+        elif t == "contest.state":
+            self._show_contest(m)
         elif t == "keyer.error":
             self.statusBar().showMessage(f"Keyer: {m.get('code')} {m.get('msg', '')}", 8000)
 

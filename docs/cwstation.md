@@ -21,6 +21,29 @@ Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [Dee
 
 ## Uutta seuraavassa versiossa
 
+**Contest-moodi.** Valikko → *Contest mode* (Ctrl+Shift+C) kytkee kilpailutilan päälle. Ensimmäisellä kerralla aukeaa Asetukset → *Contest*, jossa kilpailulle annetaan nimi (esim. `CQ-WW-CW`) ja exchange.
+
+- **Yksi malli kaikille kilpailuille.** *Exchange sent* on vapaa teksti muuttujineen: `5NN {NR}` (juokseva numero), `5NN 16` (CQ-zone), `5NN {NR} {MYLOC}` jne. *Exchange received* kertoo, missä järjestyksessä vastaasema lähettää kenttänsä: `RST NR`, `RST ZONE`, `RST NR LOC`… `RST` ja `NR` tunnistetaan (myös lyhennetyt numerot `5NN TT1`), muut nimet ovat vapaata tekstiä. Vastaanotettu exchange poimitaan tulkitusta tekstistä QSO-rivin *Exch*-kenttään, ja sitä voi korjata käsin.
+- **Juokseva numero** `{NR}` = kilpailun lokissa olevien QSO:iden määrä + 1, joten se säilyy ohjelman uudelleenkäynnistyksen yli, eikä kesken jäänyt QSO kuluta numeroa. *Cut numbers* lähettää 0:n T:nä ja 9:n N:nä (`TT1` = 001). Seuraava numero näkyy QSO-rivillä (*NR TT3*).
+- **Oma ADIF-tiedosto per kilpailu:** lokikansio/`contest-<NIMI>-<VUOSI>.adi` (tai asetuksissa annettu tiedosto). Tietueisiin tulevat `CONTEST_ID`, `STX`, `STX_STRING`, `SRX` ja `SRX_STRING`, joten tiedosto käy sellaisenaan kilpailulokin lähetykseen tai Wavelogiin. Tavallinen `cwstation.adi` ei muutu. Kilpailun QSO:t näkyvät myös tunnuspaneelin *worked before* -tiedoissa.
+- **Dupe-tarkistus:** jos asema on jo kilpailun lokissa (oletuksena samalla bändillä), Call-kenttä muuttuu punaiseksi ja viereen tulee *DUPE*.
+- **Run ja S&P.** QSO-rivin oikean reunan painike (tai Ctrl+R) vaihtaa tilaa: *RUN* = kutsut CQ:ta, *S&P* = vastaat muiden CQ:ihin. Vieressä kilpailun nimi, QSO-määrä ja tahti viimeisen tunnin ajalta.
+- **Enter lähettää seuraavan vaiheen** (kuten N1MM:n *Enter Sends Message*), kun syöttörivi on tyhjä, tai kun painat Enteriä Call- tai Exch-kentässä. Syöttörivillä lukee koko ajan, mitä seuraava Enter tekee.
+  - Run: ei tunnusta → CQ (F1); tunnus → exchange (F2); exchange vastaanotettu → TU (F3) ja QSO lokiin; exchangea ei vielä tullut → AGN? (F7).
+  - S&P: klikkaa tunnusta tekstissä → Enter kutsuu omalla tunnuksella (F4); exchange vastaanotettu → oma exchange (F6) ja QSO lokiin. Dupea ei kutsuta ensimmäisellä Enterillä, vaan tilarivi varoittaa; toinen Enter kutsuu silti.
+  - Jos korjaat tunnusta exchangen lähettämisen jälkeen, Enter lähettää exchangen uudelleen korjatulle tunnukselle. Käsin painetut F2 (Run) ja F4 (S&P) vievät vaihetta eteenpäin samoin kuin Enter.
+- **Omat makrot kilpailuun:** contest-tilassa F-painikkeet vaihtuvat kilpailumakroihin F1–F8 (CQ, Exch, TU, MyCall, HisCall, S&P Exch, AGN, NR?), joita voi muokata Contest-välilehdellä. `{EXCH}` = koko lähetettävä exchange, `{NR}` = numero. Tavalliset makrot palaavat, kun contest-tila kytketään pois. CQ-toisto käyttää kilpailun F1:tä.
+- Ctrl+L (*Log*) tallentaa contest-tilassa QSO:n suoraan ilman QSO-ikkunaa.
+
+**Vesiputouksen tasot: automaattinen tai käsisäätö.** Aiemmin väriskaala laskettiin yhdestä kohinatasosta koko 100–1500 Hz:n alueelle. Kun radion CW narrow -suodin rajasi äänen esim. 250 Hz:n kaistalle, suurin osa alueesta oli lähes hiljaista, kohinataso arvioitiin sen mukaan liian matalaksi, ja koko päästökaista näkyi saturoituneena, vaikka signaalit kuuluivat. Tulkintaan (DeepCW) tämä ei vaikuttanut, vain kuvaan.
+
+- *Auto levels* (oletus) seuraa kohinatasoa taajuuskohtaisesti: päästökaistan kohina näkyy tummana ja CW kirkkaana suotimen leveydestä ja radion AGC:stä riippumatta, ja suotimen ulkopuoli pysyy mustana. Kohinataso laskee nopeasti ja nousee hitaasti (noin 10 s), joten avainnettu CW tai häipyminen ei nosta sitä. Tasainen kantoaalto (esim. birdie) himmenee taustaan noin 10–20 sekunnissa.
+- Työkalurivin *Levels*-painike tai hiiren oikea klikkaus vesiputoukseen avaa säätimet: *Auto levels* päälle/pois, *Level* (autossa taustakohinan kirkkaus, käsisäädössä mustana näkyvä taso dBFS) ja *Contrast* (dB mustasta täyteen väriin; pienempi = heikot signaalit kirkkaampia). Käsisäätö alkaa siitä, mitä automaattinen näytti, joten kuva ei hyppää. *Reset to defaults* palauttaa oletukset. Asetukset tallentuvat.
+
+**Makron muokkaus ennen lähetystä.** Hiiren oikea klikkaus makropainikkeeseen (tai Shift+F-näppäin) kopioi makron syöttöriville lähettämättä sitä. Muuttujat täytetään valmiiksi niiltä osin kuin ne tiedetään (`{CALL}` jää muuttujaksi, jos vastaasemaa ei vielä ole), joten tekstiin voi lisätä toistoja tai tervehdyksen ja lähettää Enterillä. Kursori asettuu viimeisen `DE`:n eteen, koska tervehdys (`GM`, `TNX FER CALL`) lisätään yleensä siihen. Jos syöttörivillä on jo tekstiä, makro lisätään kursorin kohdalle.
+
+**Keyerin asetussivu yhdellä klikkauksella.** Työkalurivin vihreän *Keyer: connected* -merkin klikkaus avaa keyerin oman asetussivun selaimessa (`http://cwkeyer.local/` tai keyerin IP-osoite). Sivu on `cwkeyer-esp8266-human`-firmwaressa (ihmismäisen lähetyksen asetukset). Perusfirmwaressa `cwkeyer-esp8266` asetussivua ei ole, joten ohjelma kertoo sen ja tarjoaa ohjelman omia keyer-asetuksia. WinKeyerillä ja simulaattorilla klikkaus avaa suoraan Asetukset → *Keyer*.
+
 **Tunnuspaneeli ja QRZ.com-haku.** Tekstivirran oikealle puolelle jäävä tyhjä tila on nyt tunnuspaneeli. Kun klikkaat tunnusta, se asettuu vastaasemaksi kuten ennenkin, ja paneeli näyttää sen tiedot QRZ.comista: nimi, QTH, maa, lokaattori, etäisyys ja suuntima omasta lokaattorista, lupaluokka, QSL-tavat (LoTW, eQSL, suora, manageri), CQ/ITU-vyöhykkeet ja kuva.
 
 - *Use in QSO* kopioi etunimen, QTH:n ja lokaattorin QSO-kenttiin, joten `{NAME}`-makro ja loki saavat ne suoraan. *qrz.com* avaa aseman sivun selaimessa.

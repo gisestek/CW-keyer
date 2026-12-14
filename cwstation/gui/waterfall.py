@@ -11,15 +11,18 @@ import time
 from collections import deque
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QCheckBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QWidget
 
 from .colors import station_color, station_marker_color
 
 DECODE_MIN_HZ = 400
 DECODE_MAX_HZ = 1200
-RANGE_DB = 45.0
+RANGE_DB = 30.0           # default contrast: dB from black to full colour
+AUTO_OFFSET_DB = -3.0     # auto: the noise floor is drawn this many dB above black (negative: noise stays dim)
+MANUAL_FLOOR_DB = -90.0   # manual mode: dBFS shown as black
+PASSBAND_MARGIN_DB = 12.0 # auto: bins this far below the passband noise stay dark (outside the radio's filter)
 MAX_SECONDS = 30
 STATION_MARK_S = 90.0     # a station marker fades away after this long without a signal
 MARK_W = 11               # size of the station triangle on the right edge
@@ -48,6 +51,11 @@ class WaterfallWidget(QWidget):
         self._f0 = 100.0
         self._df = 6.25
         self._floor = -90.0
+        self._bin_floor: np.ndarray | None = None   # per-frequency noise floor (auto levels)
+        self.auto = True
+        self.offset_db = AUTO_OFFSET_DB
+        self.floor_db = MANUAL_FLOOR_DB
+        self.range_db = RANGE_DB
         self._tone_hz: int | None = None
         self._tone_t = 0.0
         self._stations: list[tuple[float, int, float]] = []   # (hz, station index, last heard)
@@ -72,10 +80,46 @@ class WaterfallWidget(QWidget):
         while len(self._cols) > max_cols:
             self._cols.popleft()
             self._times.popleft()
-        # slow noise-floor tracker (20th percentile of the newest columns)
+        # noise-floor trackers (20th percentile of the newest columns): one over the whole display
+        # and one per frequency bin. A steady carrier fades into the background in ~10–20 s.
         recent = cols[-min(len(cols), 20):]
         floor = float(np.percentile(recent, 20))
         self._floor += 0.1 * (floor - self._floor)
+        per_bin = np.percentile(recent, 20, axis=0)
+        if self._bin_floor is None or self._bin_floor.shape != per_bin.shape:
+            self._bin_floor = per_bin.astype(np.float32)
+        else:
+            # falls quickly (a gap between CW elements is the noise), rises slowly (~10 s), so keyed
+            # signals and QSB do not lift the floor but a band change or AGC step settles
+            diff = per_bin - self._bin_floor
+            self._bin_floor += np.where(diff < 0, 0.3, 0.01) * diff
+        self._dirty = True
+
+    def black_level(self) -> np.ndarray | float:
+        """dB value drawn as black: per frequency in auto mode, one number in manual mode.
+
+        Auto: each bin's own noise floor, so a narrow CW filter (where the whole picture used to be
+        the passband's loud noise against near-silence elsewhere) shows the noise dark and the
+        signals bright. Bins well below the passband noise keep the passband's level, so the part
+        outside the radio's filter stays black instead of being stretched into noise.
+        """
+        if not self.auto:
+            return self.floor_db
+        if self._bin_floor is None:
+            return self._floor
+        passband = float(np.percentile(self._bin_floor, 95))
+        return np.maximum(self._bin_floor, passband - PASSBAND_MARGIN_DB) - self.offset_db
+
+    def set_levels(self, auto: bool | None = None, offset_db: float | None = None,
+                   floor_db: float | None = None, range_db: float | None = None) -> None:
+        if auto is not None:
+            self.auto = bool(auto)
+        if offset_db is not None:
+            self.offset_db = float(offset_db)
+        if floor_db is not None:
+            self.floor_db = float(floor_db)
+        if range_db is not None:
+            self.range_db = max(10.0, float(range_db))
         self._dirty = True
 
     def set_tone(self, hz: int | None) -> None:
@@ -108,7 +152,10 @@ class WaterfallWidget(QWidget):
             return
         cols = list(self._cols)[-n:]
         data = np.stack(cols, axis=1)  # [bins, time]
-        vals = np.clip((data - self._floor + 6) / RANGE_DB * 255, 0, 255).astype(np.uint8)
+        black = self.black_level()
+        if isinstance(black, np.ndarray):
+            black = black[:, None]
+        vals = np.clip((data - black) / self.range_db * 255, 0, 255).astype(np.uint8)
         vals = vals[::-1, :]  # high frequencies on top
         if vals.shape[1] < n:  # pad the left side (older than available data) with background
             pad = np.zeros((vals.shape[0], n - vals.shape[1]), dtype=np.uint8)
@@ -198,3 +245,90 @@ class WaterfallWidget(QWidget):
             p.drawPolygon(tri)
             p.setBrush(Qt.NoBrush)
         p.end()
+
+
+class LevelsPanel(QWidget):
+    """Waterfall levels: Auto, level (brightness) and contrast. Opened from the toolbar or a right click."""
+
+    changed = Signal(dict)    # {auto, offset_db, floor_db, range_db}
+
+    def __init__(self, wf: WaterfallWidget, tr, parent=None):
+        super().__init__(parent)
+        self.wf, self.tr = wf, tr
+        f = QFormLayout(self)
+        f.setContentsMargins(10, 8, 10, 8)
+        self.auto = QCheckBox(tr("wf.auto"))
+        self.auto.setToolTip(tr("wf.auto.tip"))
+        f.addRow(self.auto)
+        self.level = QSlider(Qt.Horizontal)
+        self.level.setMinimumWidth(180)
+        self.level_val = QLabel()
+        self.level_val.setMinimumWidth(64)
+        row = QHBoxLayout(); row.addWidget(self.level, 1); row.addWidget(self.level_val)
+        self.level_label = QLabel(tr("wf.level"))
+        f.addRow(self.level_label, row)
+        self.contrast = QSlider(Qt.Horizontal, minimum=15, maximum=80)
+        self.contrast_val = QLabel()
+        row = QHBoxLayout(); row.addWidget(self.contrast, 1); row.addWidget(self.contrast_val)
+        f.addRow(tr("wf.contrast"), row)
+        self.contrast.setToolTip(tr("wf.contrast.tip"))
+        reset = QPushButton(tr("wf.reset"))
+        reset.clicked.connect(self.reset)
+        f.addRow(reset)
+        self.sync()
+        self.auto.toggled.connect(self._auto_toggled)
+        self.level.valueChanged.connect(self._emit)
+        self.contrast.valueChanged.connect(self._emit)
+
+    def sync(self) -> None:
+        """Show the waterfall's current values."""
+        for w in (self.auto, self.level, self.contrast):
+            w.blockSignals(True)
+        self.auto.setChecked(self.wf.auto)
+        self._level_range()
+        self.level.setValue(int(round(self.wf.offset_db if self.wf.auto else self.wf.floor_db)))
+        self.contrast.setValue(int(round(self.wf.range_db)))
+        for w in (self.auto, self.level, self.contrast):
+            w.blockSignals(False)
+        self._labels()
+
+    def _level_range(self) -> None:
+        if self.auto.isChecked():
+            # how far above black the noise is drawn: higher = brighter background
+            self.level.setRange(-20, 30)
+            self.level.setToolTip(self.tr("wf.level.auto.tip"))
+        else:
+            # the dBFS value drawn as black: lower = brighter picture
+            self.level.setRange(-130, -20)
+            self.level.setToolTip(self.tr("wf.level.manual.tip"))
+
+    def _labels(self) -> None:
+        v = self.level.value()
+        self.level_val.setText(f"{v:+d} dB" if self.auto.isChecked() else f"{v} dBFS")
+        self.contrast_val.setText(f"{self.contrast.value()} dB")
+
+    def _auto_toggled(self, on: bool) -> None:
+        self.level.blockSignals(True)
+        self._level_range()
+        if on:
+            self.level.setValue(int(round(self.wf.offset_db)))
+        else:
+            # start manual mode from what auto mode showed, so the picture does not jump
+            black = self.wf.black_level()
+            start = float(np.median(black)) if isinstance(black, np.ndarray) else float(black)
+            self.level.setValue(int(round(start)))
+        self.level.blockSignals(False)
+        self._emit()
+
+    def reset(self) -> None:
+        self.wf.set_levels(auto=True, offset_db=AUTO_OFFSET_DB, range_db=RANGE_DB)
+        self.sync()
+        self._emit()
+
+    def _emit(self) -> None:
+        self._labels()
+        values = {"auto": self.auto.isChecked(), "range_db": float(self.contrast.value())}
+        values["offset_db" if values["auto"] else "floor_db"] = float(self.level.value())
+        self.wf.set_levels(**values)
+        self.changed.emit({"auto": self.wf.auto, "offset_db": self.wf.offset_db,
+                           "floor_db": self.wf.floor_db, "range_db": self.wf.range_db})

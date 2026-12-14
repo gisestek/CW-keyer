@@ -5,6 +5,7 @@ import threading
 import time
 
 from ..core.bus import Bus
+from ..core.macros import active_macros
 
 
 class CqRepeater:
@@ -61,7 +62,7 @@ class CqRepeater:
     def _run(self) -> None:
         macro_key = self.settings.get("cq.macro", "F1")
         while self.active and not self._stop.is_set():
-            text = ((self.settings.get(f"macros.{macro_key}") or {}).get("text") or "").strip()
+            text = ((active_macros(self.settings).get(macro_key) or {}).get("text") or "").strip()
             if not text:
                 self.stop("no_macro")
                 return

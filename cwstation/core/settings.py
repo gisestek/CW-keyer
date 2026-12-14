@@ -34,7 +34,8 @@ DEFAULTS: dict = {
     },
     "log": {"folder": "", "line_pause_s": 3.0},
     "ui": {"language": "en", "font_size": 13, "window": None, "waterfall_seconds": 12, "splitter": None,
-           "call_splitter": None, "call_panel": True},
+           "call_splitter": None, "call_panel": True,
+           "wf_auto": True, "wf_offset_db": -3.0, "wf_floor_db": -90.0, "wf_range_db": 30.0},
     "macros": {
         "F1": {"label": "CQ", "text": "CQ CQ CQ DE {MYCALL} {MYCALL} K"},
         "F2": {"label": "MYCALL", "text": "{MYCALL}"},
@@ -45,6 +46,26 @@ DEFAULTS: dict = {
     },
     "qso": {"freq_mhz": 7.03, "tx_pwr": "100", "adif_file": "", "worked_adif": ""},
     "cq": {"interval_s": 8, "macro": "F1"},
+    "contest": {
+        "enabled": False,
+        "name": "",                  # ADIF CONTEST_ID and log file name, e.g. "CQ-WW-CW"
+        "mode": "run",               # "run" = calling CQ, "sp" = search and pounce
+        "exchange": "5NN {NR}",      # what we send; {NR} = serial number
+        "rcvd": "RST NR",            # what we receive: RST, NR (number) or any free-text field name
+        "cut_numbers": True,         # {NR}: 0 -> T, 9 -> N
+        "dupe_per_band": True,       # the same station counts once per band (False: once per contest)
+        "log_file": "",              # empty = log folder/contest-<NAME>-<YEAR>.adi
+        "macros": {
+            "F1": {"label": "CQ", "text": "CQ TEST {MYCALL} {MYCALL}"},
+            "F2": {"label": "Exch", "text": "{CALL} {EXCH}"},
+            "F3": {"label": "TU", "text": "TU {MYCALL}"},
+            "F4": {"label": "MyCall", "text": "{MYCALL}"},
+            "F5": {"label": "HisCall", "text": "{CALL}"},
+            "F6": {"label": "S&P Exch", "text": "TU {EXCH}"},
+            "F7": {"label": "AGN", "text": "AGN?"},
+            "F8": {"label": "NR?", "text": "NR?"},
+        },
+    },
     "wavelog": {"enabled": False, "url": "", "key": "", "station_profile_id": ""},
     "qrz": {"username": "", "password": "", "auto": True},
     "update": {"auto": True, "prerelease": True, "last_check": 0, "skip": ""},

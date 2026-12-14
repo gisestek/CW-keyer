@@ -27,11 +27,12 @@ MESSAGE_MIN_S, MESSAGE_MAX_S = 15, 100   # range of the keyer.max_message_s sett
 
 
 class TxModule:
-    def __init__(self, bus: Bus, settings, client: KeyerClient, qso=None):
+    def __init__(self, bus: Bus, settings, client: KeyerClient, qso=None, contest=None):
         self.bus = bus
         self.settings = settings
         self.client = client
         self.qso = qso   # core.qso.QsoSession: provides {CALL} {NAME} {RST} {RSTR}
+        self.contest = contest   # core.contest.ContestSession: provides {NR} {EXCH} in contest mode
         bus.subscribe("tx.send", self._on_send)
         bus.subscribe("tx.stop", self._on_stop)
         bus.subscribe("tx.set", self._on_set)
@@ -52,18 +53,25 @@ class TxModule:
             lim = min(lim, max(5.0, tx_max - 10))
         return lim
 
-    def prepare(self, raw: str, wpm: float | None = None) -> dict:
-        """Expand and sanitise `raw` exactly as it would be sent, and time it. No side effects
-        (the input field's airtime counter uses this too).
-
-        Returns {text, dropped, seconds, limit, wpm, error}; error is None, "no_callsign" or "no_call".
-        """
+    def variables(self) -> dict[str, str]:
+        """Values of the macro variables right now."""
         vars_ = macros.station_variables(self.settings)
         if self.qso is not None:
             f = self.qso.fields()
             vars_.update({"CALL": f.get("call", ""), "NAME": (f.get("name", "") or "").upper(),
                           "QTH": (f.get("qth", "") or "").upper(),
                           "RST": f.get("rst_sent", "") or "599", "RSTR": f.get("rst_rcvd", "") or ""})
+        if self.contest is not None and self.contest.enabled():
+            vars_ = self.contest.variables(vars_)
+        return vars_
+
+    def prepare(self, raw: str, wpm: float | None = None) -> dict:
+        """Expand and sanitise `raw` exactly as it would be sent, and time it. No side effects
+        (the input field's airtime counter uses this too).
+
+        Returns {text, dropped, seconds, limit, wpm, error}; error is None, "no_callsign" or "no_call".
+        """
+        vars_ = self.variables()
         error = None
         if "{MYCALL}" in raw.upper() and not vars_["MYCALL"]:
             error = "no_callsign"

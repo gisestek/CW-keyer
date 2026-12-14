@@ -11,11 +11,12 @@ from PySide6.QtCore import Qt
 
 from ..core import i18n
 from ..core.i18n import tr
+from ..core.macros import macro_keys
 from ..rx.audio import list_input_devices
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, tab: str = ""):
         super().__init__(parent)
         self.s = settings
         self.setWindowTitle(tr("settings.title"))
@@ -122,7 +123,7 @@ class SettingsDialog(QDialog):
         self.limits_note = QLabel(tr("settings.keyer.limits_note"))
         self.limits_note.setWordWrap(True)
         f.addRow(self.limits_note)
-        tabs.addTab(w, tr("settings.tab.keyer"))
+        self._tab_index = {"keyer": tabs.addTab(w, tr("settings.tab.keyer"))}
         self._keyer_type_changed()
 
         # Log
@@ -207,7 +208,7 @@ class SettingsDialog(QDialog):
 
         # Macros
         w = QWidget(); lay = QVBoxLayout(w)
-        keys = sorted((settings.get("macros") or {}).keys())
+        keys = macro_keys((settings.get("macros") or {}).keys())
         self.macro_table = QTableWidget(len(keys), 3)
         self.macro_table.setHorizontalHeaderLabels(
             [tr("settings.macros.key"), tr("settings.macros.label"), tr("settings.macros.text")])
@@ -221,8 +222,65 @@ class SettingsDialog(QDialog):
             self.macro_table.setItem(r, 1, QTableWidgetItem(m.get("label", "")))
             self.macro_table.setItem(r, 2, QTableWidgetItem(m.get("text", "")))
         lay.addWidget(self.macro_table)
-        lay.addWidget(QLabel(tr("settings.macros.note")))
+        note = QLabel(tr("settings.macros.note"))
+        note.setWordWrap(True)
+        lay.addWidget(note)
         tabs.addTab(w, tr("settings.tab.macros"))
+
+        # Contest (FR-CORE-11)
+        w = QWidget(); lay = QVBoxLayout(w); f = QFormLayout()
+        ct = settings.get("contest", {}) or {}
+        self.ct_enabled = QCheckBox()
+        self.ct_enabled.setChecked(bool(ct.get("enabled")))
+        f.addRow(tr("settings.contest.enabled"), self.ct_enabled)
+        self.ct_name = QLineEdit(ct.get("name", ""))
+        self.ct_name.setPlaceholderText("CQ-WW-CW, SAC-CW, OH-ACTIVITY …")
+        f.addRow(tr("settings.contest.name"), self.ct_name)
+        self.ct_mode = QComboBox()
+        self.ct_mode.addItem(tr("settings.contest.mode.run"), "run")
+        self.ct_mode.addItem(tr("settings.contest.mode.sp"), "sp")
+        self.ct_mode.setCurrentIndex(max(0, self.ct_mode.findData(ct.get("mode", "run"))))
+        f.addRow(tr("settings.contest.mode"), self.ct_mode)
+        self.ct_exchange = QLineEdit(ct.get("exchange", "5NN {NR}"))
+        f.addRow(tr("settings.contest.exchange"), self.ct_exchange)
+        self.ct_rcvd = QLineEdit(ct.get("rcvd", "RST NR"))
+        f.addRow(tr("settings.contest.rcvd"), self.ct_rcvd)
+        self.ct_cut = QCheckBox()
+        self.ct_cut.setChecked(bool(ct.get("cut_numbers", True)))
+        f.addRow(tr("settings.contest.cut"), self.ct_cut)
+        self.ct_dupe_band = QCheckBox()
+        self.ct_dupe_band.setChecked(bool(ct.get("dupe_per_band", True)))
+        f.addRow(tr("settings.contest.dupe_band"), self.ct_dupe_band)
+        row = QHBoxLayout()
+        self.ct_log = QLineEdit(ct.get("log_file", ""))
+        self.ct_log.setPlaceholderText(tr("settings.contest.log.placeholder"))
+        ct_browse = QPushButton(tr("settings.log.browse"))
+        ct_browse.clicked.connect(self._browse_contest_log)
+        row.addWidget(self.ct_log, 1)
+        row.addWidget(ct_browse)
+        f.addRow(tr("settings.contest.log"), row)
+        lay.addLayout(f)
+        ckeys = macro_keys((settings.get("contest.macros") or {}).keys())
+        self.ct_macro_table = QTableWidget(len(ckeys), 3)
+        self.ct_macro_table.setHorizontalHeaderLabels(
+            [tr("settings.macros.key"), tr("settings.macros.label"), tr("settings.macros.text")])
+        self.ct_macro_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.ct_macro_table.verticalHeader().setVisible(False)
+        for r, key in enumerate(ckeys):
+            m = settings.get(f"contest.macros.{key}") or {}
+            item = QTableWidgetItem(key)
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            self.ct_macro_table.setItem(r, 0, item)
+            self.ct_macro_table.setItem(r, 1, QTableWidgetItem(m.get("label", "")))
+            self.ct_macro_table.setItem(r, 2, QTableWidgetItem(m.get("text", "")))
+        lay.addWidget(self.ct_macro_table, 1)
+        cnote = QLabel(tr("settings.contest.note"))
+        cnote.setWordWrap(True)
+        cnote.setStyleSheet("color:#5a5a5a;")
+        lay.addWidget(cnote)
+        self._tab_index["contest"] = tabs.addTab(w, tr("settings.tab.contest"))
+        if tab in self._tab_index:
+            tabs.setCurrentIndex(self._tab_index[tab])
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -239,6 +297,12 @@ class SettingsDialog(QDialog):
             wdg.setVisible(winkey)
         for wdg in (self.keydown, self.txmax, self.limits_note):
             wdg.setEnabled(not winkey)      # the safety limits live in our own keyer only
+
+    def _browse_contest_log(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, tr("settings.contest.log"), self.ct_log.text() or "contest.adi",
+                                              "ADIF (*.adi *.adif)")
+        if path:
+            self.ct_log.setText(path)
 
     def _browse_adif(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, tr("settings.qso.adif"), self.adif_file.text() or "cwstation.adi",
@@ -329,3 +393,15 @@ class SettingsDialog(QDialog):
             key = self.macro_table.item(r, 0).text()
             s.set(f"macros.{key}.label", (self.macro_table.item(r, 1) or QTableWidgetItem("")).text().strip())
             s.set(f"macros.{key}.text", (self.macro_table.item(r, 2) or QTableWidgetItem("")).text().strip())
+        s.set("contest.enabled", self.ct_enabled.isChecked())
+        s.set("contest.name", self.ct_name.text().strip().upper())
+        s.set("contest.mode", self.ct_mode.currentData() or "run")
+        s.set("contest.exchange", " ".join(self.ct_exchange.text().split()) or "5NN {NR}")
+        s.set("contest.rcvd", " ".join(self.ct_rcvd.text().upper().split()) or "RST NR")
+        s.set("contest.cut_numbers", self.ct_cut.isChecked())
+        s.set("contest.dupe_per_band", self.ct_dupe_band.isChecked())
+        s.set("contest.log_file", self.ct_log.text().strip())
+        for r in range(self.ct_macro_table.rowCount()):
+            key = self.ct_macro_table.item(r, 0).text()
+            s.set(f"contest.macros.{key}.label", (self.ct_macro_table.item(r, 1) or QTableWidgetItem("")).text().strip())
+            s.set(f"contest.macros.{key}.text", (self.ct_macro_table.item(r, 2) or QTableWidgetItem("")).text().strip())

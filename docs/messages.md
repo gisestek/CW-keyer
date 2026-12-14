@@ -19,7 +19,7 @@ Jokaisessa viestissä on kentät `type` ja `utc` (ISO 8601, esim. `2026-09-17T12
 
 | type | Kentät | Merkitys |
 | --- | --- | --- |
-| `tx.send` | `text` | lähetettävä teksti; makromuuttujat `{MYCALL}` ym. laajennetaan TX-moduulissa |
+| `tx.send` | `text` | lähetettävä teksti; makromuuttujat `{MYCALL}` ym. laajennetaan TX-moduulissa (contest-tilassa myös `{NR}` ja `{EXCH}`) |
 | `tx.stop` | `reason` (`button`/`esc`/`shutdown`/…) | STOP (SR-01, SR-05) |
 | `tx.set` | `wpm`?, `weight`? | nopeus ja painotus lennossa (FR-TX-04) |
 | `tx.tune` | `seconds`? | TUNE: avain alhaalla viritystä varten (FR-TX-08). Oletus `keyer.tune_s`, enintään 10 s. Ei kesken lähetyksen |
@@ -43,7 +43,7 @@ Jokaisessa viestissä on kentät `type` ja `utc` (ISO 8601, esim. `2026-09-17T12
 
 | type | Kentät | Milloin |
 | --- | --- | --- |
-| `qso.update` | `fields` (`call`, `name`, `qth`, `gridsquare`, `rst_sent`, `rst_rcvd`, `comment`) | käynnissä olevan QSO:n kentät muuttuivat: tulkittu teksti, tunnuksen klikkaus tai käsin muokattu kenttä |
+| `qso.update` | `fields` (`call`, `name`, `qth`, `gridsquare`, `rst_sent`, `rst_rcvd`, `comment`, `exch`) | käynnissä olevan QSO:n kentät muuttuivat: tulkittu teksti, tunnuksen klikkaus tai käsin muokattu kenttä |
 | `qso.logged` | `call`, `path` (ADIF-tiedosto), `adif` (tietue), `wavelog` (`true`/`false`) | QSO kirjoitettiin ADIF-tiedostoon (FR-CORE-04). Tämän jälkeen kentät nollataan (`qso.update` tyhjillä kentillä) |
 | `wavelog.status` | `state` (`queued`/`sent`/`duplicate`/`rejected`/`error`), `pending` (jonon pituus), `call`, `msg`? | QSO lisättiin lähetysjonoon, lähti Wavelogiin, oli siellä jo (`duplicate`, poistetaan jonosta), hylättiin pysyvästi (`rejected`, siirretään tiedostoon `wavelog-rejected.jsonl`) tai lähetys epäonnistui tilapäisesti (`error`: jono säilyy ja sitä yritetään uudelleen 30 s välein) (FR-CORE-05) |
 | `qrz.result` | `call`, `state` (`busy`/`ok`/`not_found`/`error`/`no_login`), `data` (QRZ:n Callsign-kentät, esim. `fname`, `name`, `addr2`, `country`, `grid`, `lat`, `lon`, `lotw`), `web` (qrz.com-sivun osoite), `image_b64`?, `subscriber`?, `msg`? | Tunnuksen QRZ.com-haun tulos tunnuspaneelille (FR-CORE-08). `busy` tulee heti haun alkaessa, välimuistista vastaus tulee suoraan |
@@ -53,6 +53,8 @@ Jokaisessa viestissä on kentät `type` ja `utc` (ISO 8601, esim. `2026-09-17T12
 | `update.progress` | `done`, `total` (tavuja) | lataus etenee, enintään 5 kertaa sekunnissa |
 | `update.ready` | `version` | ladattu, tarkistettu ja purettu: ikkuna käynnistää apuskriptin ja sulkeutuu |
 | `cq.state` | `active`, `reason` (`start`/`toggle`/`answer`/`manual`/`stop`/`no_macro`/`shutdown`) | CQ-toisto alkoi tai päättyi (FR-TX-07). `answer` = vastaanotettiin tekstiä, `manual` = operaattori lähetti itse, `stop` = STOP |
+
+| `contest.state` | `enabled`, `mode` (`run`/`sp`), `name`, `nr` (seuraava numero lähetettävässä muodossa, esim. `TT3`), `count`, `rate` (QSO:ta viimeisen tunnin aikana), `call`, `dupe`, `next` (`cq`/`exch`/`tu_log`/`agn`/`mycall`/`sp_log`/`none`: mitä Enter tekee seuraavaksi), `log` (kilpailun ADIF-tiedosto) | contest-tila, Run/S&P tai Enter-vaihe muuttui, QSO tallennettiin tai vastaaseman tunnus vaihtui (FR-CORE-11). `qso.update`-viestin `exch` = vastaanotettu exchange ilman raporttia; contest-tilassa `qso.logged`-tietueessa on lisäksi `CONTEST_ID`, `STX`, `STX_STRING`, `SRX` ja `SRX_STRING` |
 
 CQ-toisto lähettää makronsa tavallisena `tx.send`-viestinä, joten se näkyy muille moduuleille samoin kuin käsin kirjoitettu lähetys.
 
