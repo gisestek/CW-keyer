@@ -227,6 +227,37 @@ class SettingsDialog(QDialog):
         lay.addWidget(note)
         tabs.addTab(w, tr("settings.tab.macros"))
 
+        # Radio control through rigctld (FR-CORE-12)
+        w = QWidget(); f = QFormLayout(w)
+        rg = settings.get("rig", {}) or {}
+        self.rig_enabled = QCheckBox()
+        self.rig_enabled.setChecked(bool(rg.get("enabled")))
+        f.addRow(tr("settings.rig.enabled"), self.rig_enabled)
+        self.rig_host = QLineEdit(rg.get("host", "127.0.0.1"))
+        f.addRow(tr("settings.rig.host"), self.rig_host)
+        self.rig_port = QSpinBox(minimum=1, maximum=65535, value=int(rg.get("port", 4532) or 4532))
+        f.addRow(tr("settings.rig.port"), self.rig_port)
+        self.rig_poll = QSpinBox(minimum=100, maximum=5000, singleStep=100, value=int(rg.get("poll_ms", 500) or 500))
+        self.rig_poll.setSuffix(" ms")
+        f.addRow(tr("settings.rig.poll"), self.rig_poll)
+        self.rig_narrow = QSpinBox(minimum=50, maximum=1000, singleStep=50, value=int(rg.get("narrow_hz", 300) or 300))
+        self.rig_narrow.setSuffix(" Hz")
+        f.addRow(tr("settings.rig.narrow"), self.rig_narrow)
+        self.rig_pitch = QSpinBox(minimum=300, maximum=1000, singleStep=10, value=int(rg.get("pitch_hz", 600) or 600))
+        self.rig_pitch.setSuffix(" Hz")
+        f.addRow(tr("settings.rig.pitch"), self.rig_pitch)
+        rtest = QPushButton(tr("settings.wavelog.test"))
+        rtest.clicked.connect(self._test_rig)
+        self.rig_result = QLabel("")
+        self.rig_result.setWordWrap(True)
+        f.addRow(rtest, self.rig_result)
+        rnote = QLabel(tr("settings.rig.note"))
+        rnote.setWordWrap(True)
+        rnote.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        rnote.setStyleSheet("color:#5a5a5a;")
+        f.addRow(rnote)
+        self._tab_index["rig"] = tabs.addTab(w, tr("settings.tab.rig"))
+
         # Contest (FR-CORE-11)
         w = QWidget(); lay = QVBoxLayout(w); f = QFormLayout()
         ct = settings.get("contest", {}) or {}
@@ -297,6 +328,12 @@ class SettingsDialog(QDialog):
             wdg.setVisible(winkey)
         for wdg in (self.keydown, self.txmax, self.limits_note):
             wdg.setEnabled(not winkey)      # the safety limits live in our own keyer only
+
+    def _test_rig(self) -> None:
+        from ..core.rig import probe_connection
+
+        ok, msg = probe_connection(self.rig_host.text().strip() or "127.0.0.1", self.rig_port.value())
+        self.rig_result.setText(tr("settings.rig.ok", info=msg) if ok else tr("settings.wavelog.fail", msg=msg[:200]))
 
     def _browse_contest_log(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, tr("settings.contest.log"), self.ct_log.text() or "contest.adi",
@@ -405,3 +442,9 @@ class SettingsDialog(QDialog):
             key = self.ct_macro_table.item(r, 0).text()
             s.set(f"contest.macros.{key}.label", (self.ct_macro_table.item(r, 1) or QTableWidgetItem("")).text().strip())
             s.set(f"contest.macros.{key}.text", (self.ct_macro_table.item(r, 2) or QTableWidgetItem("")).text().strip())
+        s.set("rig.enabled", self.rig_enabled.isChecked())
+        s.set("rig.host", self.rig_host.text().strip() or "127.0.0.1")
+        s.set("rig.port", self.rig_port.value())
+        s.set("rig.poll_ms", self.rig_poll.value())
+        s.set("rig.narrow_hz", self.rig_narrow.value())
+        s.set("rig.pitch_hz", self.rig_pitch.value())

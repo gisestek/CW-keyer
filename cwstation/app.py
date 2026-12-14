@@ -15,6 +15,7 @@ from .core.contest import ContestSession
 from .core.macros import active_macros
 from .core.qrz import QrzClient
 from .core.qso import QsoSession
+from .core.rig import RigClient
 from .core.resources import model_dir
 from .core.settings import Settings, config_dir
 from .core.textlog import TextLog
@@ -58,6 +59,7 @@ class Station:
         self.qrz = QrzClient(self.bus, settings)
         self.worked = WorkedIndex(self.worked_paths)
         self.updater = Updater(self.bus, settings)
+        self.rig = RigClient(self.bus, settings)
         self.wavelog = WavelogClient(self.bus, settings, config_dir() / "wavelog-queue.jsonl")
         self.textlog = TextLog(self.bus, settings.log_folder(), float(settings.get("log.line_pause_s", 3.0)))
         self.rx = RxModule(self.bus, model_dir(), self._make_source, tx_windows=self.tx_windows)
@@ -165,6 +167,8 @@ class Station:
 
     def start(self) -> None:
         self.wavelog.start()
+        if self.rig.enabled():
+            self.rig.start()
         self.keyer.start()
         self.rx.start()
         threading.Thread(target=self._tick, name="ticker", daemon=True).start()
@@ -176,6 +180,8 @@ class Station:
     def apply_settings(self, old: dict) -> None:
         """Called after the settings dialog was accepted (settings already updated)."""
         s = self.settings
+        if old.get("rig") != s.get("rig"):
+            self.rig.restart()
         if old.get("audio") != s.get("audio") and not self.wav:
             self.rx.restart()
         okeyer = old.get("keyer", {})
@@ -206,6 +212,7 @@ class Station:
         self.cq.stop("shutdown")
         self.wavelog.stop()
         self.qrz.stop()
+        self.rig.stop()
         try:
             self.bus.publish("tx.stop", reason="shutdown")
         finally:

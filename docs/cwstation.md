@@ -1,6 +1,6 @@
 # CW Station – ohjelman käyttöohje
 
-Versio 0.9.0 · 2026-12-14 · AGPL-3.0-or-later
+Versio 0.10.0 · 2026-12-14 · AGPL-3.0-or-later
 
 Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [DeepCW](https://github.com/e04/deepcw-engine) tulkitsee vastaanotetun äänen tekstiksi, ja samasta ikkunasta kirjoitettu teksti lähtee radioon WiFi-keyerin kautta. Vaatimukset: `CW-asema – vaatimusmäärittely.md`.
 
@@ -18,6 +18,17 @@ Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [Dee
 | `packaging/` | Windows- ja Linux-paketointi (PyInstaller) |
 | `tests/` | Automaattiset testit |
 | `third_party/deepcw-engine/` | DeepCW-malli v2 (MIT); upstream-versio ja tarkistussummat tiedostossa `UPSTREAM` |
+
+## Uutta versiossa 0.10.0
+
+**Radion ohjaus (CAT) Hamlibin rigctld:n kautta.** CW Station lukee taajuuden ja moodin radiosta ja osaa myös asettaa ne. Ohjelma puhuu vain Hamlibin `rigctld`-verkkoprotokollaa, joten mikä tahansa Hamlibin tukema radio käy (esim. Xiegu G90 DE-19:n kautta), samoin verkossa oleva CAT-boksi, joka puhuu samaa protokollaa.
+
+- Käynnistä `rigctld` PC:llä, esim. `rigctld -m <malli> -r COM5 -s 19200`. Mallinumero löytyy komennolla `rigctl -l`. Ilman radiota voi kokeilla Hamlibin testiradiolla: `rigctld -m 1`.
+- Asetukset → *Radio (CAT)*: päälle, osoite (oletus `127.0.0.1`, portti 4532), lukuväli, *Narrow*-painikkeen kaistanleveys ja radion CW-sävelkorkeus. *Test connection* lukee taajuuden ja moodin kerran.
+- Työkalurivin *CAT*-merkki on vihreä, kun yhteys on auki (klikkaus avaa asetukset). Taajuuskenttä seuraa radiota 10 Hz:n tarkkuudella, joten bändi, contest-dupet ja ADIF-loki saavat taajuuden suoraan radiosta. Kun kirjoitat kenttään taajuuden ja painat Enter (tai käytät nuolia), radio siirtyy sille. Vieressä näkyvät moodi ja kaistanleveys.
+- **Zero** (Ctrl+B) siirtää VFO:n niin, että työskenneltävä asema kuuluu omalla sävelkorkeudellasi (nollalyönti). Siirtymä on mitattu taajuusero (Δ Hz); CW-R-moodissa siirto tehdään toiseen suuntaan. Jos radion sivuääni ei kuulu äänikortille, vertailuna käytetään asetuksen CW-sävelkorkeutta.
+- **Narrow** kytkee kapean suotimen (oletus 300 Hz) ja pois kytkettäessä radion normaalin CW-kaistan.
+- Jos `rigctld` sulkeutuu tai radio sammuu, ohjelma yrittää uudelleen 5 sekunnin välein. Ilman CAT:ia taajuus kirjoitetaan käsin kuten ennenkin.
 
 ## Uutta versiossa 0.9.0
 
@@ -275,14 +286,25 @@ Tee testit järjestyksessä. Radio tekokuormaan pienellä teholla, kunnes kohdat
 | 24 | WinKeyer: lähetys (0.6.0) | `TEST` + Enter: teksti ilmestyy punaisena merkki kerrallaan sitä mukaa kuin laite lähettää, ja radio avainnetaan |
 | 25 | WinKeyer: STOP (0.6.0) | Pitkä teksti, sitten STOP: lähetys katkeaa kesken merkin, eikä loppua lähetetä |
 | 26 | WinKeyer: sulkeminen (0.6.0) | Pitkä teksti ja ikkuna kiinni: lähetys katkeaa heti. Sen jälkeen laite toimii taas omana keyerinään (host mode suljettu) |
+| 27 | Vesiputous narrow-suotimella (0.9.0) | Radion CW narrow päälle: kaistan kohina näkyy tummana ja asemat kirkkaina, suotimen ulkopuoli mustana. *Levels* → *Auto levels* pois: käsisäätö alkaa samasta kuvasta |
+| 28 | Makron muokkaus (0.9.0) | Hiiren oikea klikkaus F4:ään: teksti tulee syöttöriville lähettämättä, kursori ennen DE:tä. `GM` + Enter lähettää muokatun tekstin |
+| 29 | Contest Run (0.9.0) | Contest mode päälle, nimi `TEST`, exchange `5NN {NR}`. Tyhjä Enter = CQ. Kun vastaasema kutsuu, Call täyttyy ja Enter lähettää `<call> 5NN TT1`. Kun numero tulee, Exch täyttyy ja Enter lähettää TU:n ja tallentaa: `contest-TEST-2026.adi`:ssä on `STX 1` ja oikea `SRX`, ja NR vaihtuu TT2:ksi |
+| 30 | Contest S&P (0.9.0) | Ctrl+R → S&P. Klikkaa CQ:ta ajavan aseman tunnusta, Enter lähettää oman tunnuksen. Kun exchange tulee, Enter lähettää oman exchangen ja tallentaa |
+| 31 | Dupe (0.9.0) | Sama asema uudelleen samalla bändillä: Call-kenttä punainen ja *DUPE*. S&P:ssä ensimmäinen Enter vain varoittaa. Toisella bändillä ei dupea |
+| 32 | CAT-yhteys (0.10.0) | `rigctld` käyntiin, Asetukset → *Radio (CAT)* → *Test connection* näyttää radion taajuuden. Työkalurivin *CAT* vihreä, taajuus seuraa VFO:ta ja bändi vaihtuu |
+| 33 | CAT-taajuuden asetus (0.10.0) | Kirjoita taajuuskenttään toinen taajuus + Enter: radio siirtyy sille. QSO:n ADIF-tietueessa on radion taajuus |
+| 34 | Zero (0.10.0) | Vastaasema 50–150 Hz sivussa: *Zero* siirtää VFO:n, ja Δ Hz -lukema katoaa (alle 10 Hz). Toimii myös CW-R-moodissa (siirto toiseen suuntaan) |
+| 35 | Narrow (0.10.0) | *Narrow* päälle: radion kaista kapenee asetuksen leveyteen, ja moodilukema näyttää sen. Pois: radion normaali CW-kaista. `rigctld` pois päältä: *CAT* punainen, ja yhteys palaa itsestään, kun `rigctld` käynnistetään uudelleen |
 
 Ongelmatilanteissa ohjelman loki on `%APPDATA%\CWStation\cwstation.log`.
 
-## Tiedossa olevat rajoitukset (0.6.0)
+## Tiedossa olevat rajoitukset (0.10.0)
 
 - **Kaista:** tulkki käsittelee koko 400–1200 Hz:n kaistan. Useampi signaali samassa kaistassa sotkee tulkinnan, joten käytä kapeaa CW-suodinta. Ohjelma erottaa asemat toisistaan sävelkorkeuden perusteella (0.4.0), mutta ei vielä suodata pois muita kuin valittua signaalia (FR-RX-07), eikä erottelu toimi, jos asemat lähettävät yhtä aikaa tai lähes samalla taajuudella (alle 30 Hz ero).
 - **Oma sivuääni:** oma sivuääni näkyy `ref`-rivinä. Ohjelma ei vielä vertaa sitä lähetettyyn tekstiin eikä varoita eroista (UC13, P2). Jos radio ei vie sivuääntä kuulokelähtöön, ref-riviä ei tule.
-- **Taajuus:** ohjelma ei lue taajuutta radiosta (CAT puuttuu), vaan taajuus kirjoitetaan työkalurivin kenttään käsin. Bändi päätellään siitä.
+- **Taajuus:** ilman CAT-yhteyttä (rigctld) taajuus kirjoitetaan työkalurivin kenttään käsin, ja bändi päätellään siitä.
+- **Contest-exchange:** vastaanotettu exchange poimitaan tulkitusta tekstistä, joten tulkintavirhe voi antaa väärän numeron. Enter tallentaa QSO:n heti TU:n jälkeen, joten tarkista *Exch*-kenttä ennen Enteriä. Contest-moodia ei ole vielä kokeiltu oikeassa kilpailussa.
+- **CAT:** *Narrow* ja kaistanleveyden lukema riippuvat radion Hamlib-ajurista. Kaikki ajurit eivät osaa asettaa kaistanleveyttä, jolloin tilarivi kertoo radion hylänneen komennon.
 - **Kenttien poiminta:** poiminta perustuu tavallisiin CW-lyhenteisiin (`RST`, `UR`, `NAME`, `OP`, `QTH`). Tulkintavirhe tai poikkeava sanajärjestys jää huomaamatta, joten tarkista kentät ennen tallennusta.
 - **Nopeusarvio:** lasketaan tulkituista merkeistä, joten se vaatii vähintään viisi merkkiä ja olettaa tasaisen konelähetyksen. Käsiavaimella nopeus heittelee, ja alle 15 WPM:n lähetyksissä arvio on muutaman prosentin matala.
 - **Δ Hz:** vaatii, että radion sivuääni kuuluu äänikortille. Ilman sitä ohjelma ei tiedä omaa lähetystaajuuttaan eikä näytä eroa.

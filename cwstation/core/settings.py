@@ -46,6 +46,14 @@ DEFAULTS: dict = {
     },
     "qso": {"freq_mhz": 7.03, "tx_pwr": "100", "adif_file": "", "worked_adif": ""},
     "cq": {"interval_s": 8, "macro": "F1"},
+    "rig": {
+        "enabled": False,            # read and set the radio through Hamlib rigctld (FR-CORE-12)
+        "host": "127.0.0.1",
+        "port": 4532,
+        "poll_ms": 500,
+        "narrow_hz": 300,            # passband of the Narrow button
+        "pitch_hz": 600,             # radio's CW pitch: zero beat when the sidetone is not heard
+    },
     "contest": {
         "enabled": False,
         "name": "",                  # ADIF CONTEST_ID and log file name, e.g. "CQ-WW-CW"

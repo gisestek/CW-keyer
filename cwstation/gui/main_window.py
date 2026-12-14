@@ -140,7 +140,7 @@ class MainWindow(QMainWindow):
         self.match_btn.clicked.connect(self._match_speed)
         top.addWidget(self.match_btn)
         self.rx_info = QLabel("")
-        self.rx_info.setMinimumWidth(230)
+        self.rx_info.setMinimumWidth(170)
         self.rx_info.setToolTip(tr("rx.info.tip"))
         self.rx_info.setStyleSheet("color:#5a5a5a;")
         top.addWidget(self.rx_info)
@@ -156,17 +156,44 @@ class MainWindow(QMainWindow):
         self.wf_levels_btn.setPopupMode(QToolButton.InstantPopup)
         self.wf_levels_btn.setFocusPolicy(Qt.NoFocus)
         top.addWidget(self.wf_levels_btn)
-        top.addSpacing(16)
-        top.addWidget(QLabel(tr("qso.freq")))
-        self.freq = QDoubleSpinBox(minimum=0.0, maximum=1300.0, decimals=4, singleStep=0.001,
+        top.addSpacing(12)
+        self.freq_label = QLabel(tr("qso.freq"))        # the CAT chip takes its place when the radio is controlled
+        top.addWidget(self.freq_label)
+        # radio control (FR-CORE-12): status chip, then the frequency (from the radio when connected)
+        self.rig_label = ClickableLabel("CAT")
+        self.rig_label.clicked.connect(lambda: self._open_settings("rig"))
+        self.rig_label.setVisible(bool(self.settings.get("rig.enabled", False)))
+        self._rig_connected = False
+        self._set_rig_chip("off")
+        top.addWidget(self.rig_label)
+        self.freq = QDoubleSpinBox(minimum=0.0, maximum=1300.0, decimals=5, singleStep=0.001,
                                    value=float(self.settings.get("qso.freq_mhz") or 0))
         self.freq.setSuffix(" MHz")
-        self.freq.setMinimumWidth(110)
+        self.freq.setMinimumWidth(124)
+        self.freq.setKeyboardTracking(False)      # typing does not QSY the radio digit by digit
         self.freq.valueChanged.connect(self._freq_changed)
         top.addWidget(self.freq)
         self.band_label = QLabel(band_for(self.freq.value()) or "–")
         self.band_label.setMinimumWidth(38)
         top.addWidget(self.band_label)
+        self.rig_mode = QLabel("")
+        self.rig_mode.setStyleSheet("color:#5a5a5a;")
+        top.addWidget(self.rig_mode)
+        self.zero_btn = QPushButton(tr("rig.zero"))
+        self.zero_btn.setFocusPolicy(Qt.NoFocus)
+        self.zero_btn.setToolTip(tr("rig.zero.tip"))
+        self.zero_btn.clicked.connect(self._zero_beat)
+        self.zero_btn.setMaximumWidth(56)
+        QShortcut(QKeySequence("Ctrl+B"), self, activated=self._zero_beat, context=Qt.ApplicationShortcut)
+        top.addWidget(self.zero_btn)
+        self.narrow_btn = QPushButton(tr("rig.narrow"))
+        self.narrow_btn.setCheckable(True)
+        self.narrow_btn.setFocusPolicy(Qt.NoFocus)
+        self.narrow_btn.clicked.connect(self._toggle_narrow)
+        self.narrow_btn.setMaximumWidth(64)
+        top.addWidget(self.narrow_btn)
+        self._zb: tuple[float, float | None] | None = None    # (tone Hz, delta Hz) of the worked station
+        self._update_rig_widgets()
         # TUNE next to the frequency: first click arms it, a second click within TUNE_ARM_MS keys the carrier
         self.tune_btn = QPushButton(tr("tx.tune"))
         self.tune_btn.setFocusPolicy(Qt.NoFocus)
@@ -491,9 +518,69 @@ class MainWindow(QMainWindow):
 
     def _freq_changed(self, value: float) -> None:
         self.band_label.setText(band_for(value) or "–")
-        self.settings.set("qso.freq_mhz", round(value, 4))
+        self.settings.set("qso.freq_mhz", round(value, 5))
         if self.call_panel.call and self.call_panel.worked.isVisible():
             self._show_worked(self.call_panel.call)        # "new on this band" follows the band
+        if self.station.contest.enabled():
+            self.station.contest.publish()                  # dupes are per band
+        if self._rig_connected and not self._freq_from_rig:
+            self.bus.publish("rig.set", freq_hz=int(round(value * 1e6)))
+
+    # ------------------------------------------------------------------ radio (FR-CORE-12)
+    _freq_from_rig = False
+
+    def _set_rig_chip(self, state: str, msg: str = "") -> None:
+        host = f"{self.settings.get('rig.host', '')}:{self.settings.get('rig.port', '')}"
+        color = {"connected": "#1e8449", "connecting": "#b9770e"}.get(state, "#922b21")
+        self.rig_label.setStyleSheet(self._chip(color))
+        tip = tr(f"rig.status.{state}", host=host) + (f"\n{msg}" if msg else "") + "\n" + tr("rig.click")
+        self.rig_label.setToolTip(tip)
+
+    def _update_rig_widgets(self) -> None:
+        on = bool(self.settings.get("rig.enabled", False))
+        self.rig_label.setVisible(on)
+        for w in (self.rig_mode, self.zero_btn, self.narrow_btn):
+            w.setVisible(on)
+        self.freq_label.setVisible(not on)
+        self.zero_btn.setEnabled(self._rig_connected and self._zb is not None)
+        self.narrow_btn.setEnabled(self._rig_connected)
+        self.narrow_btn.setToolTip(tr("rig.narrow.tip", hz=self.settings.get("rig.narrow_hz", 300)))
+        if not self._rig_connected:
+            self.rig_mode.setText("")
+
+    def _show_rig_state(self, m: dict) -> None:
+        mhz = (m.get("freq_hz") or 0) / 1e6
+        if mhz and abs(mhz - self.freq.value()) > 5e-6:
+            self._freq_from_rig = True
+            try:
+                self.freq.setValue(mhz)
+            finally:
+                self._freq_from_rig = False
+        mode, pb = m.get("mode", ""), int(m.get("passband_hz") or 0)
+        self.rig_mode.setText(f"{mode} {pb}" if pb else mode)
+        self.rig_mode.setToolTip(tr("rig.mode.tip", mode=mode, pb=pb))
+        narrow = 0 < pb <= int(self.settings.get("rig.narrow_hz", 300) or 300)
+        self.narrow_btn.setChecked(narrow)
+
+    def _zero_beat(self) -> None:
+        """Move the VFO so the worked station sounds at our own pitch."""
+        from ..core.rig import zero_beat_target
+
+        state = self.station.rig.state
+        if not (self._rig_connected and self._zb and state.get("freq_hz")):
+            return
+        tone, delta = self._zb
+        if delta is None:                       # sidetone not heard: use the radio's pitch setting
+            delta = tone - float(self.settings.get("rig.pitch_hz", 600) or 600)
+        target = zero_beat_target(state["freq_hz"], state.get("mode", "CW"), delta)
+        self.bus.publish("rig.set", freq_hz=target)
+        self._note(tr("rig.zeroed", delta=f"{delta:+.0f}", freq=f"{target / 1e6:.5f}"))
+        self._zb = None
+        self._update_rig_widgets()
+
+    def _toggle_narrow(self, on: bool) -> None:
+        pb = int(self.settings.get("rig.narrow_hz", 300) or 300) if on else 0     # 0 = the radio's normal width
+        self.bus.publish("rig.set", passband_hz=pb)
 
     def _log_qso(self) -> None:
         if self.station.contest.enabled():
@@ -558,6 +645,7 @@ class MainWindow(QMainWindow):
         self.station.apply_settings(old)
         self._refresh_macro_buttons()
         self._update_keyer_tip()
+        self._update_rig_widgets()
         self.contest_action.blockSignals(True)
         self.contest_action.setChecked(self.station.contest.enabled())
         self.contest_action.blockSignals(False)
@@ -992,6 +1080,9 @@ class MainWindow(QMainWindow):
         snr, rst = m.get("snr_db"), m.get("rst")
         if tone:
             self._stations[int(m.get("station", 0))] = (tone, time.time())
+            if int(m.get("station") or 0) == 0:
+                self._zb = (float(tone), delta)
+                self._update_rig_widgets()
             self.waterfall.set_stations([(hz, idx, t) for idx, (hz, t) in self._stations.items()])
         if wpm:
             self._rx_wpm = wpm
@@ -1163,6 +1254,15 @@ class MainWindow(QMainWindow):
             self.cq_button.setChecked(bool(m.get("active")))
             if not m.get("active") and m.get("reason") == "answer":
                 self._note(tr("cq.stopped_answer"))
+        elif t == "rig.state":
+            self._show_rig_state(m)
+        elif t == "rig.status":
+            state = m.get("state", "off")
+            self._rig_connected = state == "connected"
+            self._set_rig_chip(state, m.get("msg", ""))
+            self._update_rig_widgets()
+        elif t == "rig.error":
+            self.statusBar().showMessage(tr("rig.error", msg=m.get("msg", "")), 8000)
         elif t == "contest.state":
             self._show_contest(m)
         elif t == "keyer.error":

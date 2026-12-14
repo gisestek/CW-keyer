@@ -58,4 +58,13 @@ Jokaisessa viestissä on kentät `type` ja `utc` (ISO 8601, esim. `2026-09-17T12
 
 CQ-toisto lähettää makronsa tavallisena `tx.send`-viestinä, joten se näkyy muille moduuleille samoin kuin käsin kirjoitettu lähetys.
 
+## Radion ohjaus (rigctld, FR-CORE-12)
+
+| type | Kentät | Milloin |
+| --- | --- | --- |
+| `rig.status` | `state` (`connecting`/`connected`/`disconnected`/`off`), `host`, `port`, `msg`? | yhteys rigctld:hen avautui, katkesi tai ohjaus kytkettiin pois |
+| `rig.state` | `freq_hz`, `mode` (Hamlibin nimi, esim. `CW`, `CWR`), `passband_hz` | taajuus, moodi tai kaistanleveys muuttui (luetaan `rig.poll_ms`-välein) |
+| `rig.set` | `freq_hz`?, `mode`?, `passband_hz`? (0 = radion normaali kaista) | GUI → radio: taajuuden tai suotimen asetus |
+| `rig.error` | `cmd`, `msg` | radio tai rigctld hylkäsi asetuksen, tai yhteyttä ei ole |
+
 Keyerin oma protokolla (WebSocket JSON) on kuvattu tiedostossa `firmware/cwkeyer-esp8266/PROTOCOL.md`.

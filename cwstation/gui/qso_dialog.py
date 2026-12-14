@@ -26,7 +26,7 @@ class QsoDialog(QDialog):
         self.qth = QLineEdit(f.get("qth", ""))
         self.grid = QLineEdit(f.get("gridsquare", ""))
         self.comment = QLineEdit(f.get("comment", ""))
-        self.freq = QDoubleSpinBox(minimum=0.0, maximum=1300.0, decimals=4, singleStep=0.001,
+        self.freq = QDoubleSpinBox(minimum=0.0, maximum=1300.0, decimals=5, singleStep=0.001,
                                    value=float(self.s.get("qso.freq_mhz") or 0))
         self.freq.setSuffix(" MHz")
         self.band = QLabel(band_for(self.freq.value()) or "–")
@@ -68,7 +68,7 @@ class QsoDialog(QDialog):
         q.set_field("qth", self.qth.text().strip())
         q.set_field("gridsquare", self.grid.text().strip().upper())
         q.set_field("comment", self.comment.text().strip())
-        self.s.set("qso.freq_mhz", round(self.freq.value(), 4))
+        self.s.set("qso.freq_mhz", round(self.freq.value(), 5))
         self.s.set("qso.tx_pwr", self.power.text().strip())
         self.s.save()
         return self.station.log_qso(freq_mhz=self.freq.value() or None,
