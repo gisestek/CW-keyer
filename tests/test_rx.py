@@ -1,6 +1,4 @@
 """RX module end-to-end with a synthetic WAV (FR-RX-02/03/04)."""
-import time
-
 import soundfile as sf
 
 from cwstation.core.bus import Bus

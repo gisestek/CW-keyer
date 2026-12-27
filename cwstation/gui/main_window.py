@@ -9,7 +9,7 @@ import time
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontDatabase, QKeySequence, QShortcut, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar,
+    QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar,
     QMenu, QPushButton, QSizePolicy, QSpinBox, QSplitter, QTextEdit, QToolButton, QVBoxLayout, QWidget,
     QWidgetAction,
 )
@@ -92,6 +92,8 @@ class MainWindow(QMainWindow):
         self.bridge = BusBridge(self.bus)
         self.bridge.message.connect(self._on_message)
         self._show_contest(self.station.contest.state())
+        if self.settings.broken_copy:
+            self._note(tr("settings.broken", path=str(self.settings.broken_copy)))
 
         self._wpm_timer = QTimer(self, singleShot=True, interval=250)
         self._wpm_timer.timeout.connect(lambda: self.bus.publish("tx.set", wpm=self.wpm.value()))
@@ -536,7 +538,8 @@ class MainWindow(QMainWindow):
         host = f"{self.settings.get('rig.host', '')}:{self.settings.get('rig.port', '')}"
         color = {"connected": "#1e8449", "connecting": "#b9770e"}.get(state, "#922b21")
         self.rig_label.setStyleSheet(self._chip(color))
-        tip = tr(f"rig.status.{state}", host=host) + (f"\n{msg}" if msg else "") + "\n" + tr("rig.click")
+        via = tr(f"rig.via.{self.station.rig.kind()}")
+        tip = tr(f"rig.status.{state}", host=host, via=via) + (f"\n{msg}" if msg else "") + "\n" + tr("rig.click")
         self.rig_label.setToolTip(tip)
 
     def _update_rig_widgets(self) -> None:
@@ -1160,9 +1163,14 @@ class MainWindow(QMainWindow):
                 msg = m.get("msg", "")
                 if msg.startswith("model_missing:"):
                     text = tr("rx.model_missing", path=msg.split(":", 1)[1])
+                elif msg.startswith("audio_lost:"):
+                    text = tr("rx.audio_lost", name=msg.split(":", 1)[1])
                 else:
                     text = tr("rx.error", msg=msg)
                 self.audio_label.setText(tr("rx.no_audio"))
+                self.level_bar.setValue(self.level_bar.minimum())
+                self.level_label.clear()
+                self.level_warn.clear()
                 self._note(text)
             else:
                 self.audio_label.setText(tr("rx.no_audio"))

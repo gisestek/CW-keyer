@@ -21,12 +21,51 @@ from pathlib import Path
 import numpy as np
 
 from ..core.bus import Bus
-from .audio import AudioSource, LevelMeter
+from .audio import AudioSource, LevelMeter, SoundCardSource, refresh_devices
 from .signal_info import (
     StationTracker, despeckle, median_tone, rst_from_snr, smooth_tones, snr_db, wpm_from_chars,
 )
 
 log = logging.getLogger(__name__)
+
+RETRY_S = 5.0          # between attempts to open the sound card again
+LOST_S = 3.0           # no samples for this long: the sound card is gone
+CONTACT_S = 180.0      # after our own transmission the worked station does not change by itself
+RETUNE_HZ = 20         # a VFO step of this size changes every pitch
+
+
+class StreamClock:
+    """Wall-clock time of the first sample of a stream.
+
+    The sound card's clock runs a little fast or slow against the computer's (50 ppm is 0.2 s in an
+    hour), samples can be lost and the computer can sleep, so the start time is estimated again all
+    the time. Of the estimates in a window the earliest is used: blocks are only ever delivered late.
+    """
+
+    WINDOW_S = 10.0
+    JUMP_S = 1.0
+
+    def __init__(self, samplerate: int, live: bool = True):
+        self.fs, self.live = samplerate, live
+        self.samples = 0
+        self.origin: float | None = None
+        self._best = float("inf")
+        self._window_end = 0.0
+
+    def update(self, samples: int, backlog_s: float = 0.0, now: float | None = None) -> float:
+        """Count a block that was just read; `backlog_s` = audio still waiting in the source."""
+        now = time.time() if now is None else now
+        self.samples += samples
+        estimate = now - backlog_s - self.samples / self.fs
+        if self.origin is None or (self.live and abs(estimate - self.origin) > self.JUMP_S):
+            self.origin = estimate
+            self._best, self._window_end = estimate, now + self.WINDOW_S
+        elif self.live:
+            self._best = min(self._best, estimate)
+            if now >= self._window_end:
+                self.origin = self._best
+                self._best, self._window_end = float("inf"), now + self.WINDOW_S
+        return self.origin
 
 
 class RxModule:
@@ -45,6 +84,33 @@ class RxModule:
         # our own sidetone pitch (reference for delta_hz); a median over recent
         # transmissions, so one misclassified run cannot move the reference
         self._own_tones: deque[float] = deque(maxlen=9)
+        self._rig_hz = 0
+        self._retuned_at: float | None = None
+        self._focus = 0
+        bus.subscribe("rig.state", self._on_rig)
+        bus.subscribe("rx.focus", self._on_focus)
+
+    def _on_rig(self, msg: dict) -> None:
+        hz = int(msg.get("freq_hz") or 0)
+        if self._rig_hz and abs(hz - self._rig_hz) >= RETUNE_HZ:
+            self._retuned_at = time.time()
+        self._rig_hz = hz
+
+    def _on_focus(self, msg: dict) -> None:
+        self._focus = int(msg.get("station") or 0)
+
+    def _assign(self, tone: float | None, t: float) -> int | None:
+        """Station index of a character heard at `t` (0 = the worked station)."""
+        if not tone:
+            return None
+        if self._retuned_at is not None and t > self._retuned_at:
+            self._retuned_at = None
+            self.stations.reset()       # the pitches heard before belong to another frequency
+        if self._focus:
+            self.stations.focus(self._focus)
+            self._focus = 0
+        hold = bool(self.tx_windows and self.tx_windows.windows(t - CONTACT_S))
+        return self.stations.assign(tone, t, hold=hold)
 
     def _load_model(self):
         if self._model is None:
@@ -58,8 +124,8 @@ class RxModule:
 
     def start(self) -> None:
         self.stop()
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="rx", daemon=True)
+        self._stop = threading.Event()   # its own for every run: a run stuck in the sound driver still ends
+        self._thread = threading.Thread(target=self._run, args=(self._stop,), name="rx", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -71,12 +137,7 @@ class RxModule:
     def restart(self) -> None:
         self.start()
 
-    def _run(self) -> None:
-        import soxr
-
-        from .deepcw import StreamConfig, StreamingDecoder
-        from .waterfall import SpectrumProcessor
-
+    def _run(self, stop: threading.Event) -> None:
         try:
             model = self._load_model()
         except FileNotFoundError as e:
@@ -87,15 +148,46 @@ class RxModule:
             self.bus.publish("rx.status", state="error", source="", msg=str(e))
             return
 
-        try:
-            src = self.source_factory()
-            src.start()
-        except Exception as e:  # noqa: BLE001
-            log.exception("audio start failed")
-            self.bus.publish("rx.status", state="error", source="", msg=str(e))
-            return
-        self.source = src
-        self.bus.publish("rx.status", state="running", source=src.name, msg="")
+        failed = False
+        while not stop.is_set():
+            src = None
+            try:
+                src = self.source_factory()
+                src.start()
+            except Exception as e:  # noqa: BLE001
+                problem = str(e)
+                if not failed:
+                    log.exception("audio start failed")
+            else:
+                self.source = src
+                failed = False
+                self.bus.publish("rx.status", state="running", source=src.name, msg="")
+                problem = self._receive(model, src, stop)
+                self.source = None
+            if src is not None:
+                try:
+                    src.stop()
+                except Exception as e:  # noqa: BLE001  closing a sound card that was unplugged
+                    log.info("closing the audio source failed: %s", e)
+            if not problem:
+                break
+            if not failed:                 # one message per outage, then quiet retries
+                failed = True
+                self.bus.publish("rx.status", state="error", source=getattr(src, "name", ""), msg=problem)
+            if stop.wait(RETRY_S):
+                break
+            if isinstance(src, SoundCardSource) or src is None:
+                refresh_devices()
+        if stop.is_set():
+            self.bus.publish("rx.status", state="stopped", source="", msg="")
+
+    def _receive(self, model, src: AudioSource, stop: threading.Event) -> str:
+        """Decode one audio source until it ends. Returns "" when it ended normally (or on stop),
+        otherwise what went wrong."""
+        import soxr
+
+        from .deepcw import StreamConfig, StreamingDecoder
+        from .waterfall import SpectrumProcessor
 
         decoder = StreamingDecoder(model, StreamConfig())
         resampler = soxr.ResampleStream(src.samplerate, model.sample_rate, 1, dtype="float32")
@@ -104,19 +196,21 @@ class RxModule:
         spec_cols: list[np.ndarray] = []
         spec_t0 = None
         spec_last_pub = 0.0
+        clock = StreamClock(src.samplerate, src.live)
         t_origin = time.time()      # wall-clock time of stream sample 0
-        samples_in = 0
+        last_block = time.monotonic()
         last_pending = None
         try:
-            while not self._stop.is_set():
+            while not stop.is_set():
                 block = src.read(timeout=0.2)
                 if block is None:
                     if src.finished:
                         break
+                    if src.live and time.monotonic() - last_block > LOST_S:
+                        return f"audio_lost:{src.name}"
                     continue
-                if samples_in == 0:
-                    t_origin = time.time() - len(block) / src.samplerate
-                samples_in += len(block)
+                last_block = time.monotonic()
+                t_origin = clock.update(len(block), src.backlog_s())
                 level = meter.add(block)
                 if level is not None:
                     self.bus.publish("rx.level", **level)
@@ -143,18 +237,15 @@ class RxModule:
                         self._publish_final(ev, t_origin)
         except Exception as e:  # noqa: BLE001
             log.exception("rx loop failed")
-            self.bus.publish("rx.status", state="error", source=src.name, msg=str(e))
+            return str(e)
         finally:
             try:
                 for ev in decoder.flush():
                     if ev.kind == "final":
                         self._publish_final(ev, t_origin)
             except Exception:  # noqa: BLE001
-                pass
-            src.stop()
-            self.source = None
-            if self._stop.is_set():
-                self.bus.publish("rx.status", state="stopped", source=src.name, msg="")
+                log.exception("decoding the end of the audio failed")
+        return ""
 
     def own_tone(self) -> float | None:
         """Pitch of our own sidetone: the median of the last transmissions."""
@@ -201,8 +292,7 @@ class RxModule:
                 if not own:
                     idx.append(i)
             owns.append(own)
-        assigned = despeckle([self.stations.assign(chars[i][3], chars[i][2]) if chars[i][3] else None
-                              for i in idx])
+        assigned = despeckle([self._assign(chars[i][3], chars[i][2]) for i in idx])
         stations = [-1] * len(chars)
         for i, st in zip(idx, assigned):
             stations[i] = st
@@ -217,7 +307,7 @@ class RxModule:
             elif c[0] != " ":
                 runs.append((own, station, [c]))
         for own, station, cs in runs:
-            words, cur, t0 = [], "", 0.0
+            words, cur, t0, t1 = [], "", 0.0, 0.0
             for ch, a, b, _tone in cs + [(" ", 0.0, 0.0, None)]:
                 if ch == " ":
                     if cur:

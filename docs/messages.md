@@ -8,11 +8,12 @@ Jokaisessa viestissä on kentät `type` ja `utc` (ISO 8601, esim. `2026-09-17T12
 
 | type | Kentät | Milloin |
 | --- | --- | --- |
-| `rx.status` | `state` (`running`/`stopped`/`error`), `source`, `msg` | äänilähde käynnistyy, pysähtyy tai vikaantuu; `msg` = `model_missing:<polku>` jos malli puuttuu |
+| `rx.status` | `state` (`running`/`stopped`/`error`), `source`, `msg` | äänilähde käynnistyy, pysähtyy tai vikaantuu; `msg` = `model_missing:<polku>` jos malli puuttuu, `audio_lost:<laite>` jos äänikortilta ei tule ääntä (avausta yritetään uudelleen 5 s välein) |
 | `rx.level` | `rms_dbfs`, `peak_dbfs`, `tone_hz`, `warning` (`""`/`clip`/`weak`/`tone`) | noin 4 kertaa sekunnissa (FR-RX-04) |
 | `rx.pending` | `text` | esikatselu muuttui (voi vielä muuttua) |
 | `rx.text` | `text`, `t_start`, `t_end`, `own_tx`, `words` (`[[sana, alku, loppu], …]`), `wpm`, `tone_hz`, `delta_hz`, `station`, `snr_db`, `rst` | vahvistettu tulkinta (FR-RX-03). `own_tx: true` = oman lähetyksen sivuääni (UC13); omat ja vastaaseman merkit erotellaan merkkikohtaisesti eri viesteiksi. 0.4.0: `wpm` = lähetysnopeus (tai `null`, jos merkkejä on liian vähän), `tone_hz` = sävelkorkeus, `delta_hz` = ero omaan sivuääneen, `station` = aseman numero (0 = työskentelyn kohde, `-1` = oma sivuääni). 0.5.0: `snr_db` = signaali-kohinasuhde 500 Hz:n kaistassa ja `rst` = siitä johdettu raporttiehdotus |
 | `rx.signal` | `wpm`, `tone_hz`, `delta_hz`, `own_tone_hz`, `station`, `snr_db`, `rst` | vastaaseman nopeus ja taajuus muuttui (FR-RX-09). Lähetetään vain vastaaseman riveistä, ja vain jos nopeus tai sävelkorkeus saatiin mitattua |
+| `rx.focus` | `station` | ydin → RX: operaattori valitsi aseman numero `station`, josta tulee työskenneltävä asema (0) |
 | `rx.spectrum` | `t0`, `dt`, `f0`, `df`, `cols` (`[[dB×2, …], …]`) | vesiputousnäytön sarakkeet, noin 10 viestiä sekunnissa (15 ms/sarake, 6,25 Hz/bin, 100–1500 Hz) |
 
 ## GUI → TX-moduuli
@@ -58,13 +59,13 @@ Jokaisessa viestissä on kentät `type` ja `utc` (ISO 8601, esim. `2026-09-17T12
 
 CQ-toisto lähettää makronsa tavallisena `tx.send`-viestinä, joten se näkyy muille moduuleille samoin kuin käsin kirjoitettu lähetys.
 
-## Radion ohjaus (rigctld, FR-CORE-12)
+## Radion ohjaus (rigctld tai Flrig, FR-CORE-12)
 
 | type | Kentät | Milloin |
 | --- | --- | --- |
-| `rig.status` | `state` (`connecting`/`connected`/`disconnected`/`off`), `host`, `port`, `msg`? | yhteys rigctld:hen avautui, katkesi tai ohjaus kytkettiin pois |
-| `rig.state` | `freq_hz`, `mode` (Hamlibin nimi, esim. `CW`, `CWR`), `passband_hz` | taajuus, moodi tai kaistanleveys muuttui (luetaan `rig.poll_ms`-välein) |
+| `rig.status` | `state` (`connecting`/`connected`/`disconnected`/`off`), `host`, `port`, `msg`? | yhteys rigctld:hen tai Flrigiin avautui, katkesi tai ohjaus kytkettiin pois |
+| `rig.state` | `freq_hz`, `mode` (Hamlibin nimi, esim. `CW`, `CWR`; Flrigillä radion oma nimi, esim. `CW-R`, `CW-U`), `passband_hz` | taajuus, moodi tai kaistanleveys muuttui (luetaan `rig.poll_ms`-välein) |
 | `rig.set` | `freq_hz`?, `mode`?, `passband_hz`? (0 = radion normaali kaista) | GUI → radio: taajuuden tai suotimen asetus |
-| `rig.error` | `cmd`, `msg` | radio tai rigctld hylkäsi asetuksen, tai yhteyttä ei ole |
+| `rig.error` | `cmd`, `msg` | radio, rigctld tai Flrig hylkäsi asetuksen, tai yhteyttä ei ole |
 
 Keyerin oma protokolla (WebSocket JSON) on kuvattu tiedostossa `firmware/cwkeyer-esp8266/PROTOCOL.md`.

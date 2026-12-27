@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import queue
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -22,6 +21,17 @@ def _sd():
             raise OSError("PortAudio library not found – install it with: sudo apt install libportaudio2") from e
         raise
     return sd
+
+
+def refresh_devices() -> None:
+    """PortAudio lists the devices only when it starts: start it again to find a sound card that was
+    plugged back in. Only while no stream is open."""
+    try:
+        sd = _sd()
+        sd._terminate()
+        sd._initialize()
+    except Exception as e:  # noqa: BLE001
+        log.info("could not refresh the audio devices: %s", e)
 
 
 def list_input_devices() -> list[str]:
@@ -68,6 +78,11 @@ class AudioSource:
     def read(self, timeout: float) -> np.ndarray | None: ...
     overflows: int = 0
     finished: bool = False  # True when a non-looping file source has ended
+    live: bool = True       # samples arrive in real time
+
+    def backlog_s(self) -> float:
+        """Seconds of audio received but not read yet."""
+        return 0.0
 
 
 class SoundCardSource(AudioSource):
@@ -100,6 +115,9 @@ class SoundCardSource(AudioSource):
                                       dtype="float32", blocksize=self.samplerate // 20, callback=cb)
         self._stream.start()
 
+    def backlog_s(self) -> float:
+        return self._q.qsize() * (self.samplerate // 20) / self.samplerate
+
     def stop(self) -> None:
         if self._stream is not None:
             try:
@@ -125,7 +143,7 @@ class WavSource(AudioSource):
         self._data, self.samplerate = sf.read(str(self.path), dtype="float32", always_2d=True)
         self._data = self._data[:, 0]
         self.loop = loop
-        self.realtime = realtime
+        self.realtime = self.live = realtime
         self.name = f"WAV: {self.path.name}"
         self._pos = 0
         self._t0 = 0.0

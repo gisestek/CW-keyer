@@ -49,7 +49,10 @@ class FakeRigctld:
             buf += data
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
-                c.sendall(self._answer(line.decode().strip()).encode())
+                try:
+                    c.sendall(self._answer(line.decode().strip()).encode())
+                except OSError:
+                    return
 
     def _answer(self, cmd):
         if cmd == "f":

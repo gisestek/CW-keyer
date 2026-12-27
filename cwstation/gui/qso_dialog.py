@@ -61,7 +61,9 @@ class QsoDialog(QDialog):
     def commit(self) -> dict:
         """Store the edited values and write the QSO."""
         q = self.station.qso
-        q.set_field("call", self.call.text().strip().upper())
+        call = self.call.text().strip().upper()
+        if call:
+            q.set_field("call", call, correction=True)
         q.set_field("rst_sent", self.rst_sent.text().strip())
         q.set_field("rst_rcvd", self.rst_rcvd.text().strip())
         q.set_field("name", self.name.text().strip())

@@ -37,7 +37,7 @@ Ohjelmaa voi kokeilla myös ilman tämän projektin keyeriä: se osaa puhua **Wi
 - QSO-kenttien poiminta tekstistä, ADIF-loki ja lähetys Wavelogiin
 - Tunnuspaneeli: QRZ.com-tiedot ja aiemmat yhteydet asemaan
 - Contest-moodi: Run ja S&P, juokseva numero, dupe-tarkistus ja oma loki
-- Radion ohjaus (CAT) Hamlibin `rigctld`:n kautta: taajuus, nollalyönti ja kapea suodin
+- Radion ohjaus (CAT) Hamlibin `rigctld`:n tai Flrigin kautta: taajuus, nollalyönti ja kapea suodin
 - Oma WiFi-keyer tai WinKeyer-yhteensopiva laite
 - Ilmoitus uusista versioista, Windowsissa päivitys yhdellä klikkauksella
 

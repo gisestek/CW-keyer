@@ -19,27 +19,19 @@ import math
 
 import numpy as np
 
-# Morse patterns, only needed for the element count of a character.
-_MORSE = {
-    "A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.", "G": "--.", "H": "....",
-    "I": "..", "J": ".---", "K": "-.-", "L": ".-..", "M": "--", "N": "-.", "O": "---", "P": ".--.",
-    "Q": "--.-", "R": ".-.", "S": "...", "T": "-", "U": "..-", "V": "...-", "W": ".--", "X": "-..-",
-    "Y": "-.--", "Z": "--..", "0": "-----", "1": ".----", "2": "..---", "3": "...--", "4": "....-",
-    "5": ".....", "6": "-....", "7": "--...", "8": "---..", "9": "----.", ".": ".-.-.-", ",": "--..--",
-    "?": "..--..", "/": "-..-.", "=": "-...-", "+": ".-.-.", "-": "-....-", "(": "-.--.", ")": "-.--.-",
-    ":": "---...", "'": ".----.", '"': ".-..-.", "@": ".--.-.",
-}
+from ..core.macros import MORSE
 
 MIN_WPM, MAX_WPM = 5.0, 60.0
 TONE_MIN_HZ, TONE_MAX_HZ = 350.0, 1250.0
 STATION_TOL_HZ = 30.0       # pitches closer than this are the same station
 STATION_TTL_S = 600.0       # a station not heard for this long is forgotten
 MAX_STATIONS = 4
+WORKED_TTL_S = 90.0         # the worked station can change after this much silence
 
 
 def char_units(ch: str) -> int | None:
     """Length of a character in dit units, spacing excluded (e.g. K = -.- = 9)."""
-    code = _MORSE.get(ch.upper())
+    code = MORSE.get(ch.upper())
     if not code:
         return None
     return sum(3 if s == "-" else 1 for s in code) + (len(code) - 1)
@@ -184,39 +176,51 @@ def median_tone(tones) -> float | None:
 class StationTracker:
     """Gives every pitch a small station index so the GUI can colour stations.
 
-    Index 0 is kept for the station we are working: the first one heard, or
-    (once we know our own sidetone pitch) the one closest to it.
+    Index 0 is the station being worked. It passes to another pitch when the old one has been silent
+    for `worked_s` and we are not in contact (`hold`), when the radio is retuned (`reset`) or when the
+    operator picks another station (`focus`). The other stations keep their index while they are heard.
     """
 
     def __init__(self, tol_hz: float = STATION_TOL_HZ, ttl_s: float = STATION_TTL_S,
-                 max_stations: int = MAX_STATIONS):
-        self.tol, self.ttl, self.max = tol_hz, ttl_s, max_stations
-        self.stations: list[dict] = []   # {"tone": float, "last": float}
+                 max_stations: int = MAX_STATIONS, worked_s: float = WORKED_TTL_S):
+        self.tol, self.ttl, self.worked_s = tol_hz, ttl_s, worked_s
+        self.slots: list[dict | None] = [None] * max_stations   # {"tone": float, "last": float}
 
-    def assign(self, tone: float | None, now: float) -> int:
+    def reset(self) -> None:
+        self.slots = [None] * len(self.slots)
+
+    def focus(self, index: int) -> None:
+        """Make station `index` the worked one."""
+        if 0 < index < len(self.slots) and self.slots[index]:
+            self.slots[0], self.slots[index] = self.slots[index], self.slots[0]
+
+    def assign(self, tone: float | None, now: float, hold: bool = False) -> int:
         """Station index for this pitch (0 = the station being worked)."""
         if not tone:
             return 0
-        self.stations = [s for s in self.stations if now - s["last"] <= self.ttl] or []
-        best, best_d = None, self.tol
-        for s in self.stations:
-            d = abs(s["tone"] - tone)
-            if d <= best_d:
-                best, best_d = s, d
-        if best is None:
-            if len(self.stations) >= self.max:
-                best = min(self.stations, key=lambda s: s["last"])
-                best["tone"] = tone
-            else:
-                self.stations.append({"tone": tone, "last": now})
-                best = self.stations[-1]
+        self.slots = [s if s and now - s["last"] <= self.ttl else None for s in self.slots]
+        near = [i for i, s in enumerate(self.slots) if s and abs(s["tone"] - tone) <= self.tol]
+        index = min(near, key=lambda i: abs(self.slots[i]["tone"] - tone), default=None)
+        worked = self.slots[0]
+        if index != 0 and (worked is None or (not hold and now - worked["last"] > self.worked_s)):
+            self.slots[0] = self.slots[index] if index else None
+            if index:
+                self.slots[index] = None
+            index = 0
+        if index is None:
+            free = [i for i, s in enumerate(self.slots) if s is None]
+            index = free[0] if free else min(range(1, len(self.slots)), key=lambda i: self.slots[i]["last"])
+            self.slots[index] = None
+        s = self.slots[index]
+        if s is None:
+            self.slots[index] = {"tone": tone, "last": now}
         else:
-            best["tone"] += 0.3 * (tone - best["tone"])   # follow slow drift
-        best["last"] = now
-        return self.stations.index(best)
+            s["tone"] += 0.3 * (tone - s["tone"])   # follow slow drift
+            s["last"] = now
+        return index
 
     def tones(self) -> list[float]:
-        return [round(s["tone"], 1) for s in self.stations]
+        return [round(s["tone"], 1) for s in self.slots if s]
 
 
 def smooth_tones(tones, window: int = 2) -> list[float | None]:

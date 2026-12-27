@@ -231,12 +231,17 @@ class SettingsDialog(QDialog):
         lay.addWidget(note)
         tabs.addTab(w, tr("settings.tab.macros"))
 
-        # Radio control through rigctld (FR-CORE-12)
+        # Radio control through rigctld or Flrig (FR-CORE-12)
         w = QWidget(); f = QFormLayout(w)
         rg = settings.get("rig", {}) or {}
         self.rig_enabled = QCheckBox()
         self.rig_enabled.setChecked(bool(rg.get("enabled")))
         f.addRow(tr("settings.rig.enabled"), self.rig_enabled)
+        self.rig_type = QComboBox()
+        self.rig_type.addItem(tr("settings.rig.type.rigctld"), "rigctld")
+        self.rig_type.addItem(tr("settings.rig.type.flrig"), "flrig")
+        self.rig_type.setCurrentIndex(max(0, self.rig_type.findData(rg.get("type", "rigctld"))))
+        f.addRow(tr("settings.rig.type"), self.rig_type)
         self.rig_host = QLineEdit(rg.get("host", "127.0.0.1"))
         f.addRow(tr("settings.rig.host"), self.rig_host)
         self.rig_port = QSpinBox(minimum=1, maximum=65535, value=int(rg.get("port", 4532) or 4532))
@@ -255,11 +260,12 @@ class SettingsDialog(QDialog):
         self.rig_result = QLabel("")
         self.rig_result.setWordWrap(True)
         f.addRow(rtest, self.rig_result)
-        rnote = QLabel(tr("settings.rig.note"))
-        rnote.setWordWrap(True)
-        rnote.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        rnote.setStyleSheet("color:#5a5a5a;")
-        f.addRow(rnote)
+        self.rig_note = QLabel(tr(f"settings.rig.note.{self.rig_type.currentData()}"))
+        self.rig_note.setWordWrap(True)
+        self.rig_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.rig_note.setStyleSheet("color:#5a5a5a;")
+        f.addRow(self.rig_note)
+        self.rig_type.currentIndexChanged.connect(self._rig_type_changed)
         self._tab_index["rig"] = tabs.addTab(w, tr("settings.tab.rig"))
 
         # Contest (FR-CORE-11)
@@ -333,10 +339,20 @@ class SettingsDialog(QDialog):
         for wdg in (self.keydown, self.txmax, self.limits_note):
             wdg.setEnabled(not winkey)      # the safety limits live in our own keyer only
 
+    def _rig_type_changed(self) -> None:
+        from ..core.rig import DEFAULT_PORTS
+
+        kind = self.rig_type.currentData()
+        if self.rig_port.value() in DEFAULT_PORTS.values():     # a port of the user's own is kept
+            self.rig_port.setValue(DEFAULT_PORTS[kind])
+        self.rig_note.setText(tr(f"settings.rig.note.{kind}"))
+        self.rig_result.clear()
+
     def _test_rig(self) -> None:
         from ..core.rig import probe_connection
 
-        ok, msg = probe_connection(self.rig_host.text().strip() or "127.0.0.1", self.rig_port.value())
+        ok, msg = probe_connection(self.rig_host.text().strip() or "127.0.0.1", self.rig_port.value(),
+                                   self.rig_type.currentData())
         self.rig_result.setText(tr("settings.rig.ok", info=msg) if ok else tr("settings.wavelog.fail", msg=msg[:200]))
 
     def _browse_contest_log(self) -> None:
@@ -448,6 +464,7 @@ class SettingsDialog(QDialog):
             s.set(f"contest.macros.{key}.label", (self.ct_macro_table.item(r, 1) or QTableWidgetItem("")).text().strip())
             s.set(f"contest.macros.{key}.text", (self.ct_macro_table.item(r, 2) or QTableWidgetItem("")).text().strip())
         s.set("rig.enabled", self.rig_enabled.isChecked())
+        s.set("rig.type", self.rig_type.currentData())
         s.set("rig.host", self.rig_host.text().strip() or "127.0.0.1")
         s.set("rig.port", self.rig_port.value())
         s.set("rig.poll_ms", self.rig_poll.value())

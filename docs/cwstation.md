@@ -1,6 +1,6 @@
 # CW Station – ohjelman käyttöohje
 
-Versio 0.11.0 · 2026-12-27 · AGPL-3.0-or-later
+Versio 0.12.0 · 2026-12-27 · AGPL-3.0-or-later
 
 Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [DeepCW](https://github.com/e04/deepcw-engine) tulkitsee vastaanotetun äänen tekstiksi, ja samasta ikkunasta kirjoitettu teksti lähtee radioon WiFi-keyerin kautta. Vaatimukset: `CW-asema – vaatimusmäärittely.md`.
 
@@ -18,6 +18,36 @@ Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [Dee
 | `packaging/` | Windows- ja Linux-paketointi (PyInstaller) |
 | `tests/` | Automaattiset testit |
 | `third_party/deepcw-engine/` | DeepCW-malli v2 (MIT); upstream-versio ja tarkistussummat tiedostossa `UPSTREAM` |
+
+## Uutta versiossa 0.12.0
+
+**Radion ohjaus myös Flrigin kautta.** Asetukset → *Radio (CAT)* → *Connection*: valitse *Hamlib rigctld* (kuten ennenkin) tai *Flrig*. Taajuuden seuranta, viritys taajuuskentästä, *Zero*, *Narrow* ja *Test connection* toimivat kummallakin.
+
+- Määritä radio ensin Flrigissä ja pidä Flrig käynnissä. Osoite on tavallisesti `127.0.0.1` ja portti 12345; portti vaihtuu itsestään, kun vaihdat yhteyden tyyppiä. Muut ohjelmat, esim. Fldigi, voivat käyttää samaa Flrigiä yhtä aikaa.
+- *Narrow* valitsee radion suotimista leveimmän, joka mahtuu asetuksen leveyteen (tai kapeimman, jos mikään ei mahdu). Pois kytkettäessä palautetaan aiempi leveys, tai 500 Hz, jos sitä ei tiedetä.
+- Jos radiossa on Flrigissä kaksi suodinsäädintä (ala- ja yläraja), *Narrow* ei koske niihin, vaan tilarivi pyytää säätämään suotimen Flrigissä.
+
+**QSO:n tiedot oikein lokiin.**
+
+- **Alkuaika** (`TIME_ON`) on nyt ensimmäinen lähetyksesi vastaasemalle. Aiemmin se oli hetki, jolloin ensimmäinen teksti kuului edellisen QSO:n jälkeen, joten pitkän kuuntelun jälkeen aika saattoi olla tunteja väärin. Jos et lähetä ohjelmalla, alkuaika on hetki, jolloin tunnus valittiin.
+- **Kun vastaasema vaihtuu, edellisen aseman tiedot poistuvat** (nimi, QTH, raportit, exchange). Yhden merkin ero tunnuksessa tulkitaan korjaukseksi, jolloin tiedot säilyvät. Tunnuskentän tyhjennys tyhjentää koko QSO:n.
+- **Kuunnellessa vastaasema on viimeksi kuultu asema.** Ensimmäinen lähetyksesi lukitsee sen, kunnes QSO tallennetaan tai tyhjennetään, kutsut uudelleen CQ:ta tai lähetyksestäsi on 30 minuuttia. Klikattu tai kirjoitettu tunnus pysyy aina.
+- **Contest, S&P:** exchange poimitaan vain tekstistä, joka kuului oman kutsusi jälkeen. Ennen toinen Enter saattoi tallentaa numeron, jonka asema oli lähettänyt jollekin toiselle.
+- **Useampia tunnuksia tunnistetaan:** numerolla alkavat ja numeroon päättyvät etuliitteet (`9A1AA`, `2E0ABC`, `S51AB`, `E71A`) sekä erikoistunnukset (`OH100SRAL`). Radiomalleja (`FT991A`) ja lokaattoreita (`KP20LE`) ei tulkita tunnuksiksi.
+
+**Vastaanotto kestää pitkät istunnot.**
+
+- Äänikortin kello tahdistetaan jatkuvasti tietokoneen kelloon. Aiemmin ne erkanivat hitaasti (ja lepotilassa kerralla), jolloin oma sivuääni saattoi lopulta näkyä vastaaseman tekstinä ja pysäyttää CQ-toiston.
+- Jos äänikortti irtoaa, tekstivirtaan tulee ilmoitus, ja vastaanotto jatkuu itsestään, kun kortti on taas kiinni.
+- *Zero* ja RST-ehdotus seuraavat työskenneltävää asemaa myös virityksen jälkeen: laskuri alkaa alusta, kun radio siirtyy (CAT), kun klikkaat toisen aseman tunnusta, tai kun edellinen asema on ollut hiljaa 90 s eikä yhteys ole kesken.
+
+**Muuta.**
+
+- Wavelogin osoitteen voi antaa ilman `https://`-alkua. Aiemmin sellainen osoite pysäytti lähetyksen ilman ilmoitusta.
+- Lukukelvottomasta asetustiedostosta jää kopio (`settings-broken-….json`), ja ohjelma kertoo siitä. Aiemmin oletusasetukset korvasivat sen.
+- CQ-toisto ei enää käynnisty kahtena, kun painiketta painaa nopeasti pois ja päälle.
+- Asennuspaketista poistettiin osat, joita ohjelma ei käytä: Qt:n QML-, PDF- ja verkko-osat, ohjelmallinen OpenGL ja onnxruntimen toinen kopio.
+- Korjaus: jos rigctld vastasi taajuuskyselyyn virheellä (esim. radio pois päältä), radion ohjaus pysähtyi, kunnes ohjelma käynnistettiin uudelleen. Nyt se yrittää uudelleen 5 sekunnin välein.
 
 ## Uutta versiossa 0.11.0
 
@@ -307,15 +337,19 @@ Tee testit järjestyksessä. Radio tekokuormaan pienellä teholla, kunnes kohdat
 | 34 | Zero (0.10.0) | Vastaasema 50–150 Hz sivussa: *Zero* siirtää VFO:n, ja Δ Hz -lukema katoaa (alle 10 Hz). Toimii myös CW-R-moodissa (siirto toiseen suuntaan) |
 | 35 | Narrow (0.10.0) | *Narrow* päälle: radion kaista kapenee asetuksen leveyteen, ja moodilukema näyttää sen. Pois: radion normaali CW-kaista. `rigctld` pois päältä: *CAT* punainen, ja yhteys palaa itsestään, kun `rigctld` käynnistetään uudelleen |
 | 36 | Lyhenteet (0.11.0) | Vastaaseman `QRS` näkyy muodossa `QRS (send slower)`. Asetuksista pois: uusi teksti tulee ilman selityksiä. Tekstilokissa selityksiä ei ole |
+| 37 | Flrig (0.12.0) | Flrig käyntiin, *Connection* → *Flrig*, *Test connection* näyttää taajuuden. Toista testit 32–35 Flrigin kautta, myös CW-R-moodissa |
+| 38 | Alkuaika (0.12.0) | Kuuntele hetki, vastaa asemalle ja tallenna QSO: `TIME_ON` on ensimmäinen lähetyksesi, ei kuuntelun alku |
+| 39 | Äänikortin irrotus (0.12.0) | Irrota DigiRigin USB: noin 3 s kuluttua tulee ilmoitus. Kytke takaisin: teksti jatkuu noin 5–10 s:ssa |
 
 Ongelmatilanteissa ohjelman loki on `%APPDATA%\CWStation\cwstation.log`.
 
-## Tiedossa olevat rajoitukset (0.11.0)
+## Tiedossa olevat rajoitukset (0.12.0)
 
 - **Kaista:** tulkki käsittelee koko 400–1200 Hz:n kaistan. Useampi signaali samassa kaistassa sotkee tulkinnan, joten käytä kapeaa CW-suodinta. Ohjelma erottaa asemat toisistaan sävelkorkeuden perusteella (0.4.0), mutta ei vielä suodata pois muita kuin valittua signaalia (FR-RX-07), eikä erottelu toimi, jos asemat lähettävät yhtä aikaa tai lähes samalla taajuudella (alle 30 Hz ero).
 - **Oma sivuääni:** oma sivuääni näkyy `ref`-rivinä. Ohjelma ei vielä vertaa sitä lähetettyyn tekstiin eikä varoita eroista (UC13, P2). Jos radio ei vie sivuääntä kuulokelähtöön, ref-riviä ei tule.
-- **Taajuus:** ilman CAT-yhteyttä (rigctld) taajuus kirjoitetaan työkalurivin kenttään käsin, ja bändi päätellään siitä.
+- **Taajuus:** ilman CAT-yhteyttä (rigctld tai Flrig) taajuus kirjoitetaan työkalurivin kenttään käsin, ja bändi päätellään siitä.
 - **Contest-exchange:** vastaanotettu exchange poimitaan tulkitusta tekstistä, joten tulkintavirhe voi antaa väärän numeron. Enter tallentaa QSO:n heti TU:n jälkeen, joten tarkista *Exch*-kenttä ennen Enteriä. Contest-moodia ei ole vielä kokeiltu oikeassa kilpailussa.
+- **Flrig:** testattu vain simulaattoria vastaan, ei vielä oikealla Flrigillä ja radiolla.
 - **CAT:** *Narrow* ja kaistanleveyden lukema riippuvat radion Hamlib-ajurista. Kaikki ajurit eivät osaa asettaa kaistanleveyttä, jolloin tilarivi kertoo radion hylänneen komennon.
 - **Kenttien poiminta:** poiminta perustuu tavallisiin CW-lyhenteisiin (`RST`, `UR`, `NAME`, `OP`, `QTH`). Tulkintavirhe tai poikkeava sanajärjestys jää huomaamatta, joten tarkista kentät ennen tallennusta.
 - **Nopeusarvio:** lasketaan tulkituista merkeistä, joten se vaatii vähintään viisi merkkiä ja olettaa tasaisen konelähetyksen. Käsiavaimella nopeus heittelee, ja alle 15 WPM:n lähetyksissä arvio on muutaman prosentin matala.

@@ -33,7 +33,7 @@ Malli päivitettiin upstreamin versioon `79104fb` (v2, lisenssi MIT). Muutokset 
 - **Aika-askel:** malli antaa yhden tuloskehyksen kahta spektrikehystä kohti (`output_time_stride: 2`, eli 96 näytettä = 30 ms).
 - **Haamumerkit:** v2 "kuulee" puhtaasta kohinasta joskus lyhyen kirjaimen (E, I, S…). Siksi merkki pudotetaan, jos sen varmin kehys on alle 0,90 (`MIN_CHAR_CONFIDENCE`). v1:n merkit ovat aina ~1,0, joten suodatin ei muuta sen tuloksia.
 
-Molemmat tulkit (`cwstation/rx/deepcw.py` ja tämän kansion `deepcw_decoder.py`) toimivat sekä v1- että v2-mallilla.
+Tulkki (`cwstation/rx/deepcw.py`; tämän kansion `deepcw_decoder.py` käyttää samaa koodia) toimii sekä v1- että v2-mallilla.
 
 Vertailu ohjelman omalla striimaavalla tulkilla (`stream_benchmark.py`, pilvikone 2 vCPU, 6 tekstiä × ~100 merkkiä per rivi, 18 ja 26 WPM). Merkkivirhe (CER) %:
 

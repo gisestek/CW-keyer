@@ -23,6 +23,12 @@ OK, DUPLICATE, REJECTED, RETRY = "ok", "duplicate", "rejected", "retry"
 TIMEOUT_S = 15
 
 
+def base_url(url: str | None) -> str:
+    """The address from the settings; "wavelog.example.com" means https."""
+    url = (url or "").strip().rstrip("/")
+    return url if not url or "://" in url else "https://" + url
+
+
 class WavelogClient:
     def __init__(self, bus: Bus, settings, queue_path: Path):
         self.bus = bus
@@ -47,7 +53,9 @@ class WavelogClient:
 
     def _save(self, rows: list[dict]) -> None:
         self.queue_path.parent.mkdir(parents=True, exist_ok=True)
-        self.queue_path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        tmp = self.queue_path.with_suffix(".tmp")      # a crash while writing must not lose the queue
+        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        tmp.replace(self.queue_path)
 
     def pending(self) -> int:
         with self._lock:
@@ -81,7 +89,11 @@ class WavelogClient:
     def _run(self) -> None:
         while not self._stop.is_set():
             if self.enabled():
-                self._flush()
+                try:
+                    self._flush()
+                except Exception as e:  # noqa: BLE001  the worker must survive: QSOs wait in the queue
+                    log.exception("sending to Wavelog failed")
+                    self.bus.publish("wavelog.status", state="error", pending=self.pending(), call="", msg=str(e))
             self._wake.wait(RETRY_S)
             self._wake.clear()
 
@@ -129,17 +141,17 @@ class WavelogClient:
         others), 401 {"status": "failed", "reason": …} for a wrong key or station profile.
         """
         w = self.settings.get("wavelog", {}) or {}
-        url = (w.get("url") or "").rstrip("/") + "/api/qso" + ("/true" if dryrun else "")
+        url = base_url(w.get("url")) + "/api/qso" + ("/true" if dryrun else "")
         payload = json.dumps({
             "key": w.get("key", ""),
             "station_profile_id": str(w.get("station_profile_id", "")),
             "type": "adif",
             "string": adif,
         }).encode("utf-8")
-        req = urllib.request.Request(url, data=payload, method="POST",
-                                     headers={"Content-Type": "application/json",
-                                              "User-Agent": "CWStation"})
         try:
+            req = urllib.request.Request(url, data=payload, method="POST",
+                                         headers={"Content-Type": "application/json",
+                                                  "User-Agent": "CWStation"})
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
                 return self._outcome(resp.status, resp.read(4000).decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:

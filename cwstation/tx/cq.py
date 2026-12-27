@@ -46,8 +46,8 @@ class CqRepeater:
         if self.active:
             return
         self.active = True
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="cq", daemon=True)
+        self._stop = threading.Event()   # its own for every run, so an earlier run still winding down ends
+        self._thread = threading.Thread(target=self._run, args=(self._stop,), name="cq", daemon=True)
         self._thread.start()
         self.bus.publish("cq.state", active=True, reason="start")
 
@@ -59,9 +59,9 @@ class CqRepeater:
         self.bus.publish("cq.state", active=False, reason=reason)
 
     # -- worker --
-    def _run(self) -> None:
+    def _run(self, stop: threading.Event) -> None:
         macro_key = self.settings.get("cq.macro", "F1")
-        while self.active and not self._stop.is_set():
+        while not stop.is_set():
             text = ((active_macros(self.settings).get(macro_key) or {}).get("text") or "").strip()
             if not text:
                 self.stop("no_macro")
@@ -72,10 +72,9 @@ class CqRepeater:
             self.bus.publish("tx.send", text=text)
             self._sending = False
             # wait for the transmission to start and end
-            self._busy_evt.wait(3)
-            while self.active and self._busy and not self._idle_evt.wait(0.2):
+            end = time.monotonic() + 3
+            while not stop.is_set() and time.monotonic() < end and not self._busy_evt.wait(0.1):
                 pass
-            interval = float(self.settings.get("cq.interval_s", 8))
-            end = time.time() + interval
-            while self.active and time.time() < end:
-                self._stop.wait(0.1)
+            while not stop.is_set() and self._busy and not self._idle_evt.wait(0.2):
+                pass
+            stop.wait(float(self.settings.get("cq.interval_s", 8)))

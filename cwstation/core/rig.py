@@ -1,6 +1,6 @@
-"""Radio control through Hamlib's rigctld network protocol (FR-CORE-12).
+"""Radio control through Hamlib's rigctld or through Flrig (FR-CORE-12).
 
-CW Station talks to one thing only: a rigctld server (TCP, default 127.0.0.1:4532). That can be
+rig.type "rigctld": a rigctld server (TCP, default 127.0.0.1:4532). That can be
 Hamlib's own `rigctld` on this PC (any radio Hamlib supports, e.g. Xiegu G90 over its USB/CI-V
 interface) or a network CAT box that speaks the same protocol (e.g. an ESP32 on an old Yaesu).
 
@@ -11,6 +11,8 @@ Protocol subset (plain, not extended responses), one command per line:
   M CW 500     -> "RPRT 0"                passband 0 = the radio's normal width, -1 = no change
   errors       -> "RPRT -n"
 
+rig.type "flrig": the XML-RPC server of a running Flrig (HTTP, default 127.0.0.1:12345), see FlrigConnection.
+
 Subscribes:
   rig.set     {freq_hz?, mode?, passband_hz?}
 Publishes:
@@ -20,10 +22,14 @@ Publishes:
 """
 from __future__ import annotations
 
+import http.client
 import logging
 import queue
+import re
 import socket
 import threading
+import xmlrpc.client
+from xml.parsers.expat import ExpatError
 
 from .bus import Bus
 
@@ -31,6 +37,8 @@ log = logging.getLogger(__name__)
 
 RETRY_S = 5.0
 TIMEOUT_S = 2.0
+DEFAULT_PORTS = {"rigctld": 4532, "flrig": 12345}
+NORMAL_CW_HZ = 500           # Flrig: width after Narrow when the earlier width is not known
 
 
 class RigError(Exception):
@@ -90,10 +98,119 @@ class RigConnection:
         return ans[0], int(float(ans[1])) if len(ans) > 1 else 0
 
 
-def probe_connection(host: str, port: int) -> tuple[bool, str]:
+    def set_freq(self, freq_hz: int) -> None:
+        self.command(f"F {int(freq_hz)}")
+
+    def set_mode(self, mode: str, passband_hz: int = -1) -> None:
+        self.command(f"M {mode} {int(passband_hz)}")
+
+
+class _TimeoutTransport(xmlrpc.client.Transport):
+    def __init__(self, timeout: float):
+        super().__init__()
+        self._timeout = timeout
+
+    def make_connection(self, host):
+        conn = super().make_connection(host)
+        conn.timeout = self._timeout
+        return conn
+
+
+def _hz(text) -> int:
+    """A Flrig bandwidth label in Hz: "500", "2.4k", "500 Hz". Others ("NONE", "FILT-1") give 0."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(k?)\s*(?:hz)?\s*", str(text), re.I)
+    return int(round(float(m[1]) * (1000 if m[2] else 1))) if m else 0
+
+
+class FlrigConnection:
+    """Flrig's XML-RPC server, with the same methods as RigConnection. Not thread-safe.
+
+      rig.get_vfo           -> "14025000"     frequency in Hz, as text
+      rig.set_vfo           <- 14025000.0     must be a double
+      rig.get_mode          -> "CW"           names are the radio's own: CW, CW-R, CW-U, CW-L...
+      rig.get_bw            -> ["500", ""]    two texts when the radio has two filter controls
+      rig.get_bws           -> [["Bandwidth", "300", "500", ...]]     the first text is a label
+      rig.set_bandwidth     <- 500            Flrig takes the nearest width in its table
+    """
+
+    def __init__(self, host: str, port: int, timeout: float = TIMEOUT_S):
+        host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        self._rpc = xmlrpc.client.ServerProxy(f"http://{host}:{int(port)}/RPC2", transport=_TimeoutTransport(timeout))
+        self._normal_hz = 0                     # width before Narrow
+        try:
+            self._call("rig.get_xcvr")          # nothing is connected before the first call
+        except RigError as e:
+            raise ConnectionError(str(e)) from e
+
+    def close(self) -> None:
+        self._rpc("close")()
+
+    def _call(self, method: str, *args):
+        try:
+            return getattr(self._rpc, method)(*args)
+        except xmlrpc.client.Fault as e:
+            raise RigError(f"{method}: {e.faultString}") from e
+        except (xmlrpc.client.Error, http.client.HTTPException, ExpatError) as e:
+            raise ConnectionError(f"no valid answer from Flrig: {e}") from e
+
+    def get_freq(self) -> int:
+        return int(float(self._call("rig.get_vfo")))
+
+    def _bw(self) -> tuple[int, bool]:
+        """(width in Hz or 0 if not known, True if the radio has two filter controls)"""
+        ans = self._call("rig.get_bw")
+        ans = list(ans) if isinstance(ans, (list, tuple)) else [ans]
+        if len(ans) > 1 and str(ans[1]).strip():
+            return 0, True
+        return (_hz(ans[0]) if ans else 0), False
+
+    def get_mode(self) -> tuple[str, int]:
+        mode = str(self._call("rig.get_mode")).strip()
+        try:
+            return mode, self._bw()[0]
+        except RigError:
+            return mode, 0
+
+    def set_freq(self, freq_hz: int) -> None:
+        self._call("rig.set_vfo", float(freq_hz))
+
+    def set_mode(self, mode: str, passband_hz: int = -1) -> None:
+        if mode != str(self._call("rig.get_mode")).strip():
+            self._call("rig.set_mode", mode)
+        if passband_hz < 0:
+            return
+        now, two_controls = self._bw()
+        if two_controls:
+            raise RigError("this radio has two filter controls in Flrig, set the filter there")
+        if passband_hz == 0:
+            target = self._normal_hz or NORMAL_CW_HZ
+        else:
+            target = self._available(passband_hz)
+            if now > target:
+                self._normal_hz = now
+        self._call("rig.set_bandwidth", int(target))
+
+    def _available(self, hz: int) -> int:
+        """The widest of the radio's filters that is not wider than `hz`, otherwise its narrowest."""
+        try:
+            table = self._call("rig.get_bws")
+        except RigError:
+            return hz
+        if table and isinstance(table[0], (list, tuple)):
+            table = table[0]
+        widths = sorted(w for w in map(_hz, table) if w)
+        if not widths:
+            return hz
+        return max([w for w in widths if w <= hz], default=widths[0])
+
+
+CONNECTIONS = {"rigctld": RigConnection, "flrig": FlrigConnection}
+
+
+def probe_connection(host: str, port: int, kind: str = "rigctld") -> tuple[bool, str]:
     """Settings dialog: connect once and read the frequency and mode."""
     try:
-        c = RigConnection(host, port)
+        c = CONNECTIONS[kind](host, port)
     except OSError as e:
         return False, str(e)
     try:
@@ -112,15 +229,16 @@ def zero_beat_target(freq_hz: int, mode: str, delta_hz: float) -> int:
     delta_hz = other station's tone - our pitch. On CW (upper sideband) the station is delta Hz above
     our transmit frequency, on CW-R below it.
     """
-    sign = -1 if mode.upper() in ("CWR", "CW-R", "CWLSB") else 1
+    # names differ: Hamlib CWR, Flrig CW-R, CW-L, CW-LSB...
+    sign = -1 if re.sub(r"[^A-Z]", "", mode.upper()).startswith(("CWR", "CWL")) else 1
     return int(round(freq_hz + sign * delta_hz))
 
 
 class RigClient:
-    def __init__(self, bus: Bus, settings, connect=RigConnection):
+    def __init__(self, bus: Bus, settings, connect=None):
         self.bus = bus
         self.settings = settings
-        self._connect = connect
+        self._connect = connect              # None = by the rig.type setting
         self._q: queue.Queue = queue.Queue()
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -132,8 +250,13 @@ class RigClient:
     def enabled(self) -> bool:
         return bool(self.settings.get("rig.enabled", False))
 
+    def kind(self) -> str:
+        kind = self.settings.get("rig.type")
+        return kind if kind in CONNECTIONS else "rigctld"
+
     def address(self) -> tuple[str, int]:
-        return (self.settings.get("rig.host") or "127.0.0.1").strip(), int(self.settings.get("rig.port") or 4532)
+        return ((self.settings.get("rig.host") or "127.0.0.1").strip(),
+                int(self.settings.get("rig.port") or DEFAULT_PORTS[self.kind()]))
 
     # -- control --
     def start(self) -> None:
@@ -171,10 +294,11 @@ class RigClient:
     # -- worker --
     def _run(self) -> None:
         host, port = self.address()
+        connect = self._connect or CONNECTIONS[self.kind()]
         while not self._stop.is_set():
             self.bus.publish("rig.status", state="connecting", host=host, port=port)
             try:
-                conn = self._connect(host, port)
+                conn = connect(host, port)
             except OSError as e:
                 self.bus.publish("rig.status", state="disconnected", host=host, port=port, msg=str(e))
                 self._stop.wait(RETRY_S)
@@ -183,8 +307,8 @@ class RigClient:
             self.bus.publish("rig.status", state="connected", host=host, port=port)
             try:
                 self._session(conn)
-            except (OSError, ConnectionError, ValueError, IndexError) as e:
-                log.info("rigctld connection lost: %s", e)
+            except (OSError, RigError, ValueError, IndexError) as e:   # RigError: e.g. the radio is off
+                log.info("radio connection lost: %s", e)
                 msg = str(e)
             else:
                 msg = ""
@@ -221,9 +345,9 @@ class RigClient:
     def _apply(self, conn, req: dict) -> None:
         try:
             if "freq_hz" in req:
-                conn.command(f"F {int(req['freq_hz'])}")
+                conn.set_freq(req["freq_hz"])
             if "mode" in req or "passband_hz" in req:
                 mode = req.get("mode") or self.state.get("mode") or "CW"
-                conn.command(f"M {mode} {int(req.get('passband_hz', -1))}")
+                conn.set_mode(mode, int(req.get("passband_hz", -1)))
         except RigError as e:
             self.bus.publish("rig.error", cmd=str(req), msg=str(e))

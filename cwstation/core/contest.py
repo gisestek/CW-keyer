@@ -33,17 +33,6 @@ NOISE = {"TU", "R", "K", "BK", "DE", "QSL", "73", "TEST", "CQ", "EE", "EEE", "NR
          "GM", "GA", "GE", "?", "AGN", "QRZ", "PSE", "HR", "FB", "ES", "CFM", "RR", "QSO"}
 RATE_WINDOW_S = 3600
 
-DEFAULT_MACROS = {
-    "F1": {"label": "CQ", "text": "CQ TEST {MYCALL} {MYCALL}"},
-    "F2": {"label": "Exch", "text": "{CALL} {EXCH}"},
-    "F3": {"label": "TU", "text": "TU {MYCALL}"},
-    "F4": {"label": "MyCall", "text": "{MYCALL}"},
-    "F5": {"label": "HisCall", "text": "{CALL}"},
-    "F6": {"label": "S&P Exch", "text": "TU {EXCH}"},
-    "F7": {"label": "AGN", "text": "AGN?"},
-    "F8": {"label": "NR?", "text": "NR?"},
-}
-
 
 def uncut(token: str) -> str:
     """'TT1' -> '001', '5NN' -> '599'. Anything that does not become all digits is returned unchanged."""

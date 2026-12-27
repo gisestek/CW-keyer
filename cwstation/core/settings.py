@@ -9,8 +9,10 @@ import copy
 import json
 import logging
 import os
+import shutil
 import sys
 import threading
+import time
 from pathlib import Path
 
 from .. import APP_ID
@@ -48,7 +50,8 @@ DEFAULTS: dict = {
     "qso": {"freq_mhz": 7.03, "tx_pwr": "100", "adif_file": "", "worked_adif": ""},
     "cq": {"interval_s": 8, "macro": "F1"},
     "rig": {
-        "enabled": False,            # read and set the radio through Hamlib rigctld (FR-CORE-12)
+        "enabled": False,            # read and set the radio (FR-CORE-12)
+        "type": "rigctld",           # "rigctld" = Hamlib, "flrig" = Flrig's XML-RPC server (port 12345)
         "host": "127.0.0.1",
         "port": 4532,
         "poll_ms": 500,
@@ -99,7 +102,7 @@ def _merge(base: dict, override: dict) -> dict:
     for k, v in override.items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = _merge(out[k], v)
-        else:
+        elif not isinstance(out.get(k), dict):     # a damaged section keeps its defaults
             out[k] = v
     return out
 
@@ -109,16 +112,30 @@ class Settings:
         self.path = path or (config_dir() / "settings.json")
         self._lock = threading.RLock()
         self.data = copy.deepcopy(DEFAULTS)
+        self.broken_copy: Path | None = None    # where an unreadable settings file was saved
         self.load()
 
     def load(self) -> None:
         with self._lock:
             if self.path.exists():
                 try:
-                    self.data = _merge(DEFAULTS, json.loads(self.path.read_text(encoding="utf-8")))
+                    data = json.loads(self.path.read_text(encoding="utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("not a settings file")
+                    self.data = _merge(DEFAULTS, data)
                 except (OSError, ValueError):
                     log.exception("settings file unreadable, using defaults: %s", self.path)
                     self.data = copy.deepcopy(DEFAULTS)
+                    self._keep_broken()
+
+    def _keep_broken(self) -> None:
+        """The next save would overwrite the unreadable file: keep a copy for repairing by hand."""
+        copy_path = self.path.with_name(f"{self.path.stem}-broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        try:
+            shutil.copy2(self.path, copy_path)
+            self.broken_copy = copy_path
+        except OSError:
+            log.exception("could not copy the unreadable settings file")
 
     def save(self) -> None:
         with self._lock:
