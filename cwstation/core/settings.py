@@ -35,6 +35,7 @@ DEFAULTS: dict = {
     "log": {"folder": "", "line_pause_s": 3.0},
     "ui": {"language": "en", "font_size": 13, "window": None, "waterfall_seconds": 12, "splitter": None,
            "call_splitter": None, "call_panel": True,
+           "explain_abbr": True,     # "QRS (send slower)" in the received text (FR-RX-10)
            "wf_auto": True, "wf_offset_db": -3.0, "wf_floor_db": -90.0, "wf_range_db": 30.0},
     "macros": {
         "F1": {"label": "CQ", "text": "CQ CQ CQ DE {MYCALL} {MYCALL} K"},

@@ -1,6 +1,6 @@
 # CW Station – ohjelman käyttöohje
 
-Versio 0.10.0 · 2026-12-14 · AGPL-3.0-or-later
+Versio 0.11.0 · 2026-12-27 · AGPL-3.0-or-later
 
 Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [DeepCW](https://github.com/e04/deepcw-engine) tulkitsee vastaanotetun äänen tekstiksi, ja samasta ikkunasta kirjoitettu teksti lähtee radioon WiFi-keyerin kautta. Vaatimukset: `CW-asema – vaatimusmäärittely.md`.
 
@@ -18,6 +18,16 @@ Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [Dee
 | `packaging/` | Windows- ja Linux-paketointi (PyInstaller) |
 | `tests/` | Automaattiset testit |
 | `third_party/deepcw-engine/` | DeepCW-malli v2 (MIT); upstream-versio ja tarkistussummat tiedostossa `UPSTREAM` |
+
+## Uutta versiossa 0.11.0
+
+**Lyhenteiden selitykset.** Vastaanotetun tekstin tavallisimmat CW-lyhenteet ja Q-koodit selitetään suoraan tekstivirrassa harmaalla kursiivilla: `THERES SOME QSB (signal fading) PLS (please) QRS (send slower)`. Päälle ja pois: Asetukset → *Station* → *Explain CW abbreviations* (oletuksena päällä). Muutos koskee heti uutta tekstiä.
+
+- Sama lyhenne selitetään kerran rivillä, ja toistosta (`CQ CQ CQ`) vain viimeinen.
+- Kysymysmuodoilla on oma selityksensä: `QRL` = *frequency is busy*, `QRL?` = *is the frequency in use?*
+- `K`, `R` ja `HI` selitetään vain, kun yhteys on selvä (esim. `K` tunnuksen jälkeen). Sanojen `NAME`, `OP` ja `QTH` jälkeistä sanaa ei selitetä, koska se on nimi tai paikka.
+- Selitykset näkyvät vain näytöllä. Tekstiloki, QSO-kentät ja ADIF saavat tekstin sellaisena kuin se lähetettiin. Omia lähetyksiä ja harmaata esikatselua ei selitetä.
+- Selitykset ovat kielitiedostossa `cwstation/i18n/en.json` avaimilla `abbr.<LYHENNE>`. Uuden lyhenteen saa lisäämällä rivin.
 
 ## Uutta versiossa 0.10.0
 
@@ -168,6 +178,7 @@ DeepCW:n tulkinnasta ja äänestä irtoaa enemmän tietoa kuin pelkkä teksti. V
 | FR-CORE-06 tunnusten tunnistus (0.3.0) | Tekstivirran tunnukset ovat linkkejä; klikkaus asettaa vastaaseman |
 | FR-RX-08 asemien erottelu (0.4.0) | Merkkikohtainen sävelkorkeus: eri asemat eri riveille ja väreille, merkinnät vesiputoukseen |
 | FR-RX-09 nopeus ja taajuusero (0.4.0) | Vastaaseman WPM, *Match*-painike ja Δ Hz omaan sivuääneen |
+| FR-RX-10 lyhenteiden selitykset (0.11.0) | Tekstivirrassa lyhenteen perässä, esim. `QRS (send slower)`; päälle/pois asetuksista |
 | FR-CORE-07 RST-ehdotus (0.5.0) | SNR 500 Hz:n kaistassa → raporttiehdotus työkaluriville ja QSO-kenttään |
 | FR-TX-08 WinKeyer-tuki (0.6.0) | Sarjaportin host mode, kaiku, nopeus, STOP; valinta asetuksista |
 | Viestin enimmäispituus | Yksi teksti tai makro saa kestää ilmassa enintään 60 s nykyisellä nopeudella (asetus 15–100 s, WiFi-keyerillä aina 10 s alle sen TX-rajan). Pidempää ei lähetetä lainkaan, ja teksti jää syöttöriville lyhennettäväksi. Syöttörivin vieressä näkyy lähetysaika / raja, punaisena kun raja ylittyy |
@@ -295,10 +306,11 @@ Tee testit järjestyksessä. Radio tekokuormaan pienellä teholla, kunnes kohdat
 | 33 | CAT-taajuuden asetus (0.10.0) | Kirjoita taajuuskenttään toinen taajuus + Enter: radio siirtyy sille. QSO:n ADIF-tietueessa on radion taajuus |
 | 34 | Zero (0.10.0) | Vastaasema 50–150 Hz sivussa: *Zero* siirtää VFO:n, ja Δ Hz -lukema katoaa (alle 10 Hz). Toimii myös CW-R-moodissa (siirto toiseen suuntaan) |
 | 35 | Narrow (0.10.0) | *Narrow* päälle: radion kaista kapenee asetuksen leveyteen, ja moodilukema näyttää sen. Pois: radion normaali CW-kaista. `rigctld` pois päältä: *CAT* punainen, ja yhteys palaa itsestään, kun `rigctld` käynnistetään uudelleen |
+| 36 | Lyhenteet (0.11.0) | Vastaaseman `QRS` näkyy muodossa `QRS (send slower)`. Asetuksista pois: uusi teksti tulee ilman selityksiä. Tekstilokissa selityksiä ei ole |
 
 Ongelmatilanteissa ohjelman loki on `%APPDATA%\CWStation\cwstation.log`.
 
-## Tiedossa olevat rajoitukset (0.10.0)
+## Tiedossa olevat rajoitukset (0.11.0)
 
 - **Kaista:** tulkki käsittelee koko 400–1200 Hz:n kaistan. Useampi signaali samassa kaistassa sotkee tulkinnan, joten käytä kapeaa CW-suodinta. Ohjelma erottaa asemat toisistaan sävelkorkeuden perusteella (0.4.0), mutta ei vielä suodata pois muita kuin valittua signaalia (FR-RX-07), eikä erottelu toimi, jos asemat lähettävät yhtä aikaa tai lähes samalla taajuudella (alle 30 Hz ero).
 - **Oma sivuääni:** oma sivuääni näkyy `ref`-rivinä. Ohjelma ei vielä vertaa sitä lähetettyyn tekstiin eikä varoita eroista (UC13, P2). Jos radio ei vie sivuääntä kuulokelähtöön, ref-riviä ei tule.

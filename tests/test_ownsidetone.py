@@ -131,6 +131,7 @@ def test_gui_ref_line_under_tx_line(qapp, tmp_path):
 
     st = Settings(tmp_path / "s.json")
     st.set("log.folder", str(tmp_path / "logs"))
+    st.set("ui.explain_abbr", False)   # this test is about the line layout
     station = Station(st)          # not started: messages are injected directly
     win = MainWindow(station)
     now = time.time()

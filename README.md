@@ -20,10 +20,27 @@ Koko rautaosa on tässä: mikrokontrollerikortti, relekortti ja jakkijohto, osia
 | --- | --- |
 | [`hardware/`](hardware/) | Kytkentä, osaluettelo ja laitteistotestit |
 | [`firmware/cwkeyer-esp8266/`](firmware/cwkeyer-esp8266/) | Keyerin firmware, kytkentäohje ja WebSocket-protokolla |
+| [`firmware/cwkeyer-esp8266-human/`](firmware/cwkeyer-esp8266-human/) | Vaihtoehtoinen firmware: ihmismäinen käsiala, säädöt keyerin omalla verkkosivulla |
 | [`cwstation/`](cwstation/) | Ohjelma (Python + PySide6) – käyttöohje ja asennus: [`docs/cwstation.md`](docs/cwstation.md) |
 
-**Release 0.6.0 on karkea demo**, mutta jo täysin kokeilukelpoinen: sillä on tehty oikeita QSO:ita, ja mukana ovat vesiputousnäyttö, makrot, ADIF-loki, Wavelog-lähetys sekä vastaaseman nopeuden, sävelkorkeuden ja signaalin voimakkuuden mittaus (RST-ehdotus).
+**Ohjelma on vielä testiversio (0.x)**, mutta sillä on tehty oikeita QSO:ita. Valmiit Windows- ja Linux-paketit: [Releases](https://github.com/gisestek/CW-keyer/releases).
 
 Ohjelmaa voi kokeilla myös ilman tämän projektin keyeriä: se osaa puhua **WinKeyer**-laitteille sarjaportin yli (K1EL WinKeyer ja yhteensopivat, esim. K3NG). Huomaa, ettei WinKeyerissä ole heartbeatia, joten ohjelman kaatuessa laite lähettää puskurinsa loppuun — oma keyer pysäyttää lähetyksen 3 sekunnissa.
 
-AGPL-3.0-or-later. Sähkötyksen tulkinta perustuu [DeepCW](https://github.com/e04/deepcw-engine)-malliin.
+## Ominaisuudet
+
+- Sähkötyksen tulkinta tekstiksi reaaliajassa, myös heikoista signaaleista
+- Lyhenteiden selitykset suoraan tekstissä: `QSB (signal fading) PLS (please) QRS (send slower)` – saa pois asetuksista
+- Vesiputousnäyttö ja samassa suotimessa kuuluvien asemien erottelu väreittäin
+- Vastaaseman nopeuden, taajuuseron ja signaalin mittaus sekä RST-ehdotus
+- Lähetys kirjoittamalla tai muokattavilla makroilla, CQ-toisto, TUNE ja aina näkyvä STOP
+- QSO-kenttien poiminta tekstistä, ADIF-loki ja lähetys Wavelogiin
+- Tunnuspaneeli: QRZ.com-tiedot ja aiemmat yhteydet asemaan
+- Contest-moodi: Run ja S&P, juokseva numero, dupe-tarkistus ja oma loki
+- Radion ohjaus (CAT) Hamlibin `rigctld`:n kautta: taajuus, nollalyönti ja kapea suodin
+- Oma WiFi-keyer tai WinKeyer-yhteensopiva laite
+- Ilmoitus uusista versioista, Windowsissa päivitys yhdellä klikkauksella
+
+## Lisenssi
+
+AGPL-3.0-or-later. Sähkötyksen tulkinta perustuu [DeepCW](https://github.com/e04/deepcw-engine)-malliin (MIT).

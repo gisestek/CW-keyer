@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, __version__
 from ..app import Station
+from ..core.abbreviations import LineExplainer
 from ..core.adif import band_for
 from ..core.callsigns import find_callsigns
 from ..core.i18n import tr
@@ -29,6 +30,7 @@ TX_COLOR = QColor("#c0392b")
 TIME_COLOR = QColor("#8a8a8a")
 REF_COLOR = QColor("#7d8a96")
 CALL_COLOR = QColor("#1f6fb2")
+ABBR_COLOR = QColor("#7d8a96")
 TX_PREFIX_W = 14          # "HH:MM:SSZ TX  "
 TX_REF_LAG_S = 1.0        # decoded sidetone may be timed slightly before the first echo
 NOTE_COLOR = QColor("#b9770e")
@@ -71,6 +73,7 @@ class MainWindow(QMainWindow):
         self._last_kind: str | None = None   # kind of the last line in the stream: RX, TX, NOTE
         self._rx_block = None
         self._rx_last_t = 0.0
+        self._rx_explainer = LineExplainer()  # abbreviations explained on the current RX line
         self._tx_blocks: list[dict] = []     # {start, last, tx: QTextBlock, ref: QTextBlock|None}
         self._cur_tx: dict | None = None
         self._queued = ""
@@ -976,7 +979,17 @@ class MainWindow(QMainWindow):
             sb.setValue(sb.maximum())
 
     def _insert_rx_text(self, cur: QTextCursor, text: str, color: QColor) -> None:
-        """Insert decoded text, callsigns as clickable links (FR-CORE-03)."""
+        """Insert decoded text, callsigns as clickable links (FR-CORE-03), abbreviations explained (FR-RX-10)."""
+        if self.settings.get("ui.explain_abbr", True):
+            pos = 0
+            for at, explanation in self._rx_explainer.explain(text):
+                self._insert_rx_words(cur, text[pos:at], color)
+                cur.insertText(f" ({explanation})", self._fmt(ABBR_COLOR, italic=True))
+                pos = at
+            text = text[pos:]
+        self._insert_rx_words(cur, text, color)
+
+    def _insert_rx_words(self, cur: QTextCursor, text: str, color: QColor) -> None:
         pos = 0
         for start, end, call in find_callsigns(text):
             if start > pos:
@@ -1068,6 +1081,7 @@ class MainWindow(QMainWindow):
         if rx_open and t0 - self._rx_last_t <= pause:
             self._append_to_block(self._rx_block, " " + text, color, rx=True)
         else:
+            self._rx_explainer = LineExplainer()
             self._rx_block = self._new_line_at_end(self._stamp(t0, "RX"), text, color, rx=True)
             self._last_kind = "RX"
         self._rx_station = station
