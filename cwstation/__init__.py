@@ -2,6 +2,6 @@
 
 License: AGPL-3.0-or-later (the DeepCW v2 model is MIT-licensed).
 """
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 APP_NAME = "CW Station"
 APP_ID = "CWStation"
