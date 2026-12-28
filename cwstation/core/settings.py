@@ -79,6 +79,8 @@ DEFAULTS: dict = {
         },
     },
     "wavelog": {"enabled": False, "url": "", "key": "", "station_profile_id": ""},
+    "gridtracker": {"enabled": False, "host": "127.0.0.1", "port": 2333,
+                    "qrz_grid": True},   # look up a missing locator on QRZ.com (FR-CORE-13)
     "qrz": {"username": "", "password": "", "auto": True},
     "update": {"auto": True, "prerelease": True, "last_check": 0, "skip": ""},
 }

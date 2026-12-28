@@ -12,6 +12,7 @@ from pathlib import Path
 from .core import adif
 from .core.bus import Bus
 from .core.contest import ContestSession
+from .core.gridtracker import GridTrackerClient
 from .core.macros import active_macros
 from .core.qrz import QrzClient
 from .core.qso import QsoSession
@@ -57,6 +58,7 @@ class Station:
         self.tx_windows = TxWindows(self.bus)
         self.cq = CqRepeater(self.bus, settings)
         self.qrz = QrzClient(self.bus, settings)
+        self.gridtracker = GridTrackerClient(self.bus, settings, self.qrz)
         self.worked = WorkedIndex(self.worked_paths)
         self.updater = Updater(self.bus, settings)
         self.rig = RigClient(self.bus, settings)
@@ -134,6 +136,8 @@ class Station:
         send = self.wavelog.enabled() if to_wavelog is None else to_wavelog
         if send:
             self.wavelog.send(text, record.get("call", ""))
+        if self.gridtracker.enabled():
+            self.gridtracker.send(record)
         self.bus.publish("qso.logged", call=record.get("call", ""), path=str(path), adif=text, wavelog=send)
         self.qso.clear()
         return record
@@ -211,12 +215,13 @@ class Station:
         log.info("shutdown: sending STOP")
         self.cq.stop("shutdown")
         self.wavelog.stop()
-        self.qrz.stop()
         self.rig.stop()
         try:
             self.bus.publish("tx.stop", reason="shutdown")
         finally:
             self.keyer.shutdown()
+            self.qrz.stop()             # after STOP: a slow lookup may hold this for 2 s
+            self.gridtracker.stop()
             self._ticker_stop.set()
             self.rx.stop()
             self.textlog.flush()

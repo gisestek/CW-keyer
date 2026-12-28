@@ -34,7 +34,7 @@ TIMEOUT_S = 10
 MAX_IMAGE_BYTES = 1_500_000
 MAX_CACHE = 300
 FIELDS = ("call", "fname", "name", "nickname", "name_fmt", "addr1", "addr2", "state", "zip", "country",
-          "lat", "lon", "grid", "class", "email", "qslmgr", "eqsl", "lotw", "mqsl", "cqzone", "ituzone",
+          "lat", "lon", "grid", "geoloc", "class", "email", "qslmgr", "eqsl", "lotw", "mqsl", "cqzone", "ituzone",
           "image", "url", "aliases", "xref", "born", "TimeZone")
 
 
@@ -75,6 +75,7 @@ class QrzClient:
         self._cache: dict[str, dict] = {}
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._pending: set[str] = set()
+        self._quiet: set[str] = set()        # pending lookups the callsign panel has not asked for
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
@@ -88,24 +89,34 @@ class QrzClient:
         return bool(user and pw)
 
     # -- API --
-    def lookup(self, call: str, force: bool = False) -> None:
-        """Asks for one callsign; the answer comes as a ``qrz.result`` message."""
+    def lookup(self, call: str, force: bool = False, quiet: bool = False) -> None:
+        """Asks for one callsign; the answer comes as a ``qrz.result`` message.
+
+        `quiet`: a background lookup. Its messages carry quiet=True so the callsign panel does not
+        jump to that station."""
         call = (call or "").strip().upper()
         if not call:
             return
         if not self.enabled():
-            self.bus.publish("qrz.result", call=call, state="no_login", data={}, web=web_url(call))
+            self.bus.publish("qrz.result", call=call, state="no_login", data={}, web=web_url(call), quiet=quiet)
             return
         with self._lock:
             hit = None if force else self._cache.get(call)
+            pending = call in self._pending
             if hit is None:
-                if call in self._pending:
+                if pending and (quiet or call not in self._quiet):
                     return
                 self._pending.add(call)
+                if quiet:
+                    self._quiet.add(call)
+                else:
+                    self._quiet.discard(call)
         if hit is not None:
-            self.bus.publish("qrz.result", **hit)
+            self.bus.publish("qrz.result", **hit, quiet=quiet)
             return
-        self.bus.publish("qrz.result", call=call, state="busy", data={}, web=web_url(call))
+        self.bus.publish("qrz.result", call=call, state="busy", data={}, web=web_url(call), quiet=quiet)
+        if pending:                          # already on its way as a quiet lookup
+            return
         self._ensure_thread()
         self._queue.put(call)
 
@@ -144,11 +155,13 @@ class QrzClient:
             result["web"] = web_url(call)
             with self._lock:
                 self._pending.discard(call)
+                quiet = call in self._quiet
+                self._quiet.discard(call)
                 if result["state"] in ("ok", "not_found"):
                     if len(self._cache) >= MAX_CACHE:
                         self._cache.pop(next(iter(self._cache)))
                     self._cache[call] = result
-            self.bus.publish("qrz.result", **result)
+            self.bus.publish("qrz.result", **result, quiet=quiet)
 
     def _get(self, params: dict) -> bytes:
         url = self.base_url + "?" + urllib.parse.urlencode(params)
