@@ -1250,6 +1250,8 @@ class MainWindow(QMainWindow):
             if f.get("call") and f["call"] != self.call_panel.call and self.settings.get("qrz.auto", True):
                 self._lookup_timer.start()
         elif t == "qrz.result":
+            if m.get("quiet") and m.get("call") != self.call_panel.call:
+                return                       # background lookup of a logged station (GridTracker)
             self.call_panel.show_result(m)
             if m.get("state") != "busy":
                 self._show_worked(m.get("call", ""))
@@ -1272,6 +1274,15 @@ class MainWindow(QMainWindow):
                                                 pending=m.get("pending", 0)), 10000)
             elif state == "queued" and m.get("pending", 0) > 1:
                 self.statusBar().showMessage(tr("wavelog.queued", pending=m.get("pending", 0)), 6000)
+        elif t == "gridtracker.status":
+            if m.get("state") == "sent":
+                grid = m.get("gridsquare", "")
+                key = {"qrz": "gridtracker.sent_qrz", "qso": "gridtracker.sent"}.get(
+                    m.get("grid_source", ""), "gridtracker.sent_no_grid")
+                self.statusBar().showMessage(tr(key, call=m.get("call", ""), grid=grid), 6000)
+            else:
+                self.statusBar().showMessage(tr("gridtracker.error", call=m.get("call", ""),
+                                                msg=m.get("msg", "")[:200]), 10000)
         elif t == "cq.state":
             self.cq_button.setChecked(bool(m.get("active")))
             if not m.get("active") and m.get("reason") == "answer":

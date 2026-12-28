@@ -1,6 +1,6 @@
 # CW Station – ohjelman käyttöohje
 
-Versio 0.12.0 · 2026-12-27 · AGPL-3.0-or-later
+Versio 0.13.0 · 2026-12-28 · AGPL-3.0-or-later
 
 Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [DeepCW](https://github.com/e04/deepcw-engine) tulkitsee vastaanotetun äänen tekstiksi, ja samasta ikkunasta kirjoitettu teksti lähtee radioon WiFi-keyerin kautta. Vaatimukset: `CW-asema – vaatimusmäärittely.md`.
 
@@ -18,6 +18,17 @@ Tietokoneohjelma, jolla CW-yhteydet onnistuvat ilman omaa sähkötystaitoa. [Dee
 | `packaging/` | Windows- ja Linux-paketointi (PyInstaller) |
 | `tests/` | Automaattiset testit |
 | `third_party/deepcw-engine/` | DeepCW-malli v2 (MIT); upstream-versio ja tarkistussummat tiedostossa `UPSTREAM` |
+
+## Uutta versiossa 0.13.0
+
+**Lokitetut QSO:t GridTrackeriin.** Tallennettu QSO lähtee heti myös GridTracker2:een ja näkyy sen kartalla. Asetukset → *GridTracker* → *Send logged QSOs to GridTracker* (oletuksena pois).
+
+- GridTracker2:ssa: *Settings → General → Receive ADIF UDP Broadcasts For Logging* päälle, portti 2333. Jos GridTracker on toisella koneella, vaihda *Address*-kenttään sen IP-osoite.
+- **Lokaattori QRZ.comista:** jos QSO:ssa ei ole lokaattoria, ohjelma hakee sen QRZ.comista ennen lähetystä. Tämä vaatii QRZ-tunnuksen ja *XML Logbook Data* -tilauksen. Kuultu tai kirjoitettu lokaattori voittaa aina. Jos lokaattoria ei löydy tai QRZ ei vastaa 25 sekunnissa, QSO lähtee ilman sitä.
+- Haettu lokaattori menee vain GridTrackeriin. ADIF-loki ja Wavelog saavat QSO:n kuten ennenkin.
+- Lokaattoria ei haeta tunnuksille, joissa on etu- tai jälkiliite (`OH2BH/P`, `DL/OH2BH`), koska QRZ kertoo kotipaikan; `/QRP` ei haittaa. QRZ:n pelkkää maan tai osavaltion keskipistettä ei käytetä.
+- GridTracker välittää QSO:t eteenpäin niihin lokeihin, jotka sen *Logging*-välilehdellä on valittu. Jos Wavelog on niiden joukossa, kytke se pois toisesta ohjelmasta.
+- UDP ei kuittaa: tilarivin *sent* ei todista, että GridTracker oli käynnissä. Puuttuvat QSO:t voi ladata GridTrackeriin `cwstation.adi`-tiedostosta.
 
 ## Uutta versiossa 0.12.0
 
@@ -209,6 +220,7 @@ DeepCW:n tulkinnasta ja äänestä irtoaa enemmän tietoa kuin pelkkä teksti. V
 | FR-RX-08 asemien erottelu (0.4.0) | Merkkikohtainen sävelkorkeus: eri asemat eri riveille ja väreille, merkinnät vesiputoukseen |
 | FR-RX-09 nopeus ja taajuusero (0.4.0) | Vastaaseman WPM, *Match*-painike ja Δ Hz omaan sivuääneen |
 | FR-RX-10 lyhenteiden selitykset (0.11.0) | Tekstivirrassa lyhenteen perässä, esim. `QRS (send slower)`; päälle/pois asetuksista |
+| FR-CORE-13 GridTracker (0.13.0) | Tallennettu QSO ADIF-tietueena UDP:llä GridTracker2:een, puuttuva lokaattori QRZ.comista |
 | FR-CORE-07 RST-ehdotus (0.5.0) | SNR 500 Hz:n kaistassa → raporttiehdotus työkaluriville ja QSO-kenttään |
 | FR-TX-08 WinKeyer-tuki (0.6.0) | Sarjaportin host mode, kaiku, nopeus, STOP; valinta asetuksista |
 | Viestin enimmäispituus | Yksi teksti tai makro saa kestää ilmassa enintään 60 s nykyisellä nopeudella (asetus 15–100 s, WiFi-keyerillä aina 10 s alle sen TX-rajan). Pidempää ei lähetetä lainkaan, ja teksti jää syöttöriville lyhennettäväksi. Syöttörivin vieressä näkyy lähetysaika / raja, punaisena kun raja ylittyy |
@@ -340,10 +352,11 @@ Tee testit järjestyksessä. Radio tekokuormaan pienellä teholla, kunnes kohdat
 | 37 | Flrig (0.12.0) | Flrig käyntiin, *Connection* → *Flrig*, *Test connection* näyttää taajuuden. Toista testit 32–35 Flrigin kautta, myös CW-R-moodissa |
 | 38 | Alkuaika (0.12.0) | Kuuntele hetki, vastaa asemalle ja tallenna QSO: `TIME_ON` on ensimmäinen lähetyksesi, ei kuuntelun alku |
 | 39 | Äänikortin irrotus (0.12.0) | Irrota DigiRigin USB: noin 3 s kuluttua tulee ilmoitus. Kytke takaisin: teksti jatkuu noin 5–10 s:ssa |
+| 40 | GridTracker (0.13.0) | Tallenna QSO ilman lokaattoria: asema ilmestyy GridTracker2:n kartalle, ja tilarivillä lukee *sent (… from QRZ.com)* |
 
 Ongelmatilanteissa ohjelman loki on `%APPDATA%\CWStation\cwstation.log`.
 
-## Tiedossa olevat rajoitukset (0.12.0)
+## Tiedossa olevat rajoitukset (0.13.0)
 
 - **Kaista:** tulkki käsittelee koko 400–1200 Hz:n kaistan. Useampi signaali samassa kaistassa sotkee tulkinnan, joten käytä kapeaa CW-suodinta. Ohjelma erottaa asemat toisistaan sävelkorkeuden perusteella (0.4.0), mutta ei vielä suodata pois muita kuin valittua signaalia (FR-RX-07), eikä erottelu toimi, jos asemat lähettävät yhtä aikaa tai lähes samalla taajuudella (alle 30 Hz ero).
 - **Oma sivuääni:** oma sivuääni näkyy `ref`-rivinä. Ohjelma ei vielä vertaa sitä lähetettyyn tekstiin eikä varoita eroista (UC13, P2). Jos radio ei vie sivuääntä kuulokelähtöön, ref-riviä ei tule.
@@ -357,6 +370,7 @@ Ongelmatilanteissa ohjelman loki on `%APPDATA%\CWStation\cwstation.log`.
 - **WinKeyer:** ei heartbeatia (ks. yllä), eivätkä ohjelman aikarajat (SR-02, SR-03) päde. Laitetta ei ole testattu oikealla raudalla, vain protokollasimulaattorilla; ensimmäisen kokeilijan kannattaa käydä läpi käyttöönottotestin kohdat 23–26. Melalla lähettäminen kesken ohjelman lähetyksen (paddle break-in) tyhjentää laitteen puskurin, mistä ohjelma kertoo vain lokissa.
 - **RST-ehdotus:** perustuu vastaanotetun äänen signaali-kohinasuhteeseen, ei radion S-mittariin. Kapea suodin, QSB ja kohinasalpa muuttavat lukemaa, joten pidä sitä lähtökohtana eikä mittaustuloksena. Luettavuus R arvioidaan samasta luvusta, ei tulkinnan virheistä.
 - **Wavelog:** vain QSO:n lähetys. Ohjelma ei lue lokia Wavelogista. *Worked before* -tieto tulee omasta ADIF-tiedostosta ja valinnaisesta toisesta ADIF-tiedostosta, joten Wavelogin vienti pitää päivittää käsin.
+- **GridTracker:** testattu vain paikallista UDP-vastaanotinta vastaan, ei vielä oikealla GridTracker2:lla. Vain lokitetut QSO:t lähetetään, ei kuultuja asemia.
 - **TUNE WinKeyerillä:** ei laitteen omaa aikarajaa (ks. yllä).
 - **Laitteistoinen aikaraja:** keyerin laitteistoinen aikarajapiiri puuttuu vielä. Jumittuneen ESP:n varmistuksena on vain sen oma watchdog.
 

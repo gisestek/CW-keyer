@@ -188,6 +188,25 @@ class SettingsDialog(QDialog):
         f.addRow(test, self.wl_result)
         tabs.addTab(w, tr("settings.tab.wavelog"))
 
+        # GridTracker (FR-CORE-13)
+        w = QWidget(); f = QFormLayout(w)
+        gt = settings.get("gridtracker", {}) or {}
+        self.gt_enabled = QCheckBox()
+        self.gt_enabled.setChecked(bool(gt.get("enabled")))
+        f.addRow(tr("settings.gridtracker.enabled"), self.gt_enabled)
+        self.gt_host = QLineEdit(gt.get("host", "127.0.0.1"))
+        f.addRow(tr("settings.gridtracker.host"), self.gt_host)
+        self.gt_port = QSpinBox(minimum=1, maximum=65535, value=int(gt.get("port", 2333) or 2333))
+        f.addRow(tr("settings.gridtracker.port"), self.gt_port)
+        self.gt_qrz = QCheckBox()
+        self.gt_qrz.setChecked(bool(gt.get("qrz_grid", True)))
+        f.addRow(tr("settings.gridtracker.qrz_grid"), self.gt_qrz)
+        gnote = QLabel(tr("settings.gridtracker.note"))
+        gnote.setWordWrap(True)
+        gnote.setStyleSheet("color:#5a5a5a;")
+        f.addRow(gnote)
+        self._tab_index["gridtracker"] = tabs.addTab(w, "GridTracker")
+
         # QRZ.com
         w = QWidget(); f = QFormLayout(w)
         qz = settings.get("qrz", {}) or {}
@@ -444,6 +463,10 @@ class SettingsDialog(QDialog):
         s.set("wavelog.url", self.wl_url.text().strip())
         s.set("wavelog.key", self.wl_key.text().strip())
         s.set("wavelog.station_profile_id", self.wl_profile.text().strip())
+        s.set("gridtracker.enabled", self.gt_enabled.isChecked())
+        s.set("gridtracker.host", self.gt_host.text().strip() or "127.0.0.1")
+        s.set("gridtracker.port", self.gt_port.value())
+        s.set("gridtracker.qrz_grid", self.gt_qrz.isChecked())
         s.set("qrz.username", self.qrz_user.text().strip())
         s.set("qrz.password", self.qrz_pw.text())
         s.set("qrz.auto", self.qrz_auto.isChecked())

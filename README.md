@@ -34,7 +34,7 @@ Ohjelmaa voi kokeilla myös ilman tämän projektin keyeriä: se osaa puhua **Wi
 - Vesiputousnäyttö ja samassa suotimessa kuuluvien asemien erottelu väreittäin
 - Vastaaseman nopeuden, taajuuseron ja signaalin mittaus sekä RST-ehdotus
 - Lähetys kirjoittamalla tai muokattavilla makroilla, CQ-toisto, TUNE ja aina näkyvä STOP
-- QSO-kenttien poiminta tekstistä, ADIF-loki ja lähetys Wavelogiin
+- QSO-kenttien poiminta tekstistä, ADIF-loki ja lähetys Wavelogiin ja GridTracker2:een
 - Tunnuspaneeli: QRZ.com-tiedot ja aiemmat yhteydet asemaan
 - Contest-moodi: Run ja S&P, juokseva numero, dupe-tarkistus ja oma loki
 - Radion ohjaus (CAT) Hamlibin `rigctld`:n tai Flrigin kautta: taajuus, nollalyönti ja kapea suodin

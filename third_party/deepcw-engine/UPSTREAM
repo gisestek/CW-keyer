@@ -1,12 +1,12 @@
 # Where the files in this folder come from (model v2; model_narrow.onnx not used). Replace this file whenever the model is updated;
 # .github/workflows/deepcw-upstream.yml checks it weekly against upstream and opens an issue on changes.
 repo=e04/deepcw-engine
-commit=79104fbe1ea0abd09eb27c6ebf9c6bab364d0d7f
-date=2026-10-27
+commit=a0ec8524a6594ce563fe20bfad0f62eaf938e523
+date=2026-12-14
 license=MIT  (v1 before 79104fb was AGPL-3.0-only)
 
 # sha256 of the copied files (check by hand:  grep -E '^[0-9a-f]{64} ' UPSTREAM | sha256sum -c)
 cd5ee38106348ad86a8f2d40ef1ce7dccea0d7f7fbfd0f2dee0fd1a8a28773ae  model.onnx
 4e7729dcc64c2a208deb28beac4ded55632d11cb70337a9c0ddce523e73bdd9c  model.onnx.json
 a642403fa38730e625c32045d42a78a0addd218417fff61502ba302717aec410  LICENSE
-9960437cd343a8eb01cacc71d2cb9d7e9f234053af2d12fb954d5126ce3697e3  README.md
+bb541283b063f33aae213fc6808d6519ade7c71ad349f1a58731239833b46657  README.md
